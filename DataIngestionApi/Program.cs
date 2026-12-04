@@ -6,6 +6,16 @@ builder.Services.AddControllers();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractOpportunitiesClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractAwardsClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.UsaSpendingAwardsClient>();
+builder.Services.AddScoped<DataIngestionApi.Services.GovernmentDataRepository>(services =>
+{
+    var connectionString = services.GetRequiredService<IConfiguration>().GetConnectionString("DefaultConnection");
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection to enable database persistence.");
+    }
+
+    return new DataIngestionApi.Services.GovernmentDataRepository(connectionString);
+});
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 

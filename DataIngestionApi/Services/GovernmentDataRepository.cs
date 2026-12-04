@@ -1,0 +1,534 @@
+using System.Globalization;
+using System.Text.Json;
+using DataIngestionApi.Models;
+using Microsoft.Data.SqlClient;
+
+namespace DataIngestionApi.Services;
+
+public sealed class GovernmentDataRepository(string connectionString)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task SaveOpportunitiesAsync(
+        GetSamContractOpportunitiesResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var opportunity in response.OpportunitiesData)
+        {
+            if (string.IsNullOrWhiteSpace(opportunity.NoticeId))
+            {
+                throw new InvalidOperationException("SAM.gov returned an opportunity without a noticeId; the record cannot be persisted.");
+            }
+
+            var officeAddress = opportunity.OfficeAddress;
+            var award = opportunity.Award;
+            var awardee = award?.Awardee;
+            var opportunityId = await UpsertOpportunityAsync(connection, transaction, opportunity, cancellationToken);
+            var payload = JsonSerializer.Serialize(opportunity, JsonOptions);
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_OpportunityRaw_Upsert",
+                cancellationToken,
+                ("@NoticeId", opportunity.NoticeId), ("@JsonPayload", payload));
+
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_Opportunity_DeleteChildren",
+                cancellationToken, ("@OpportunityId", opportunityId));
+
+            if (opportunity.PointOfContact is not null)
+            {
+                foreach (var contact in opportunity.PointOfContact)
+                {
+                    await ExecuteAsync(connection, transaction,
+                        "dbo.usp_OpportunityContact_Insert",
+                        cancellationToken,
+                        ("@OpportunityId", opportunityId), ("@ContactType", contact.Type),
+                        ("@FullName", contact.FullName), ("@Title", contact.Title), ("@Email", contact.Email),
+                        ("@Phone", contact.Phone), ("@Fax", contact.Fax),
+                        ("@AdditionalInfoJson", contact.AdditionalInfo is null ? null : JsonSerializer.Serialize(contact.AdditionalInfo, JsonOptions)));
+                }
+            }
+
+            if (opportunity.PlaceOfPerformance is not null)
+            {
+                await InsertOpportunityLocationAsync(connection, transaction, opportunityId, "PlaceOfPerformance",
+                    opportunity.PlaceOfPerformance.StreetAddress, opportunity.PlaceOfPerformance.StreetAddress2,
+                    opportunity.PlaceOfPerformance.City?.Name, opportunity.PlaceOfPerformance.City?.Code,
+                    opportunity.PlaceOfPerformance.State?.Code, opportunity.PlaceOfPerformance.State?.Name,
+                    opportunity.PlaceOfPerformance.Zip, opportunity.PlaceOfPerformance.Country?.Code,
+                    opportunity.PlaceOfPerformance.Country?.Name, cancellationToken);
+            }
+
+            if (awardee?.Location is not null)
+            {
+                await InsertOpportunityLocationAsync(connection, transaction, opportunityId, "Awardee",
+                    awardee.Location.StreetAddress, awardee.Location.StreetAddress2,
+                    awardee.Location.City?.Name, awardee.Location.City?.Code,
+                    awardee.Location.State?.Code, awardee.Location.State?.Name,
+                    awardee.Location.Zip, awardee.Location.Country?.Code,
+                    awardee.Location.Country?.Name, cancellationToken);
+            }
+
+            if (officeAddress is not null)
+            {
+                await InsertOpportunityLocationAsync(connection, transaction, opportunityId, "Office",
+                    null, null, officeAddress.City, null, officeAddress.State, officeAddress.State,
+                    officeAddress.ZipCode ?? officeAddress.Zip, officeAddress.CountryCode, officeAddress.CountryCode,
+                    cancellationToken);
+            }
+
+            if (opportunity.ResourceLinks is not null)
+            {
+                foreach (var resourceLink in opportunity.ResourceLinks)
+                {
+                    var name = Uri.TryCreate(resourceLink, UriKind.Absolute, out var uri)
+                        ? Path.GetFileName(uri.LocalPath)
+                        : resourceLink;
+                    await ExecuteAsync(connection, transaction,
+                        "dbo.usp_OpportunityAttachment_Insert",
+                        cancellationToken,
+                        ("@OpportunityId", opportunityId), ("@AttachmentName", name), ("@AttachmentUrl", resourceLink));
+                }
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveContractAwardsAsync(
+        GetSamContractAwardsResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var award in response.AwardSummary)
+        {
+            var contractId = BuildContractId(award);
+            var id = await UpsertContractAwardAsync(connection, transaction, contractId, award, cancellationToken);
+            var payload = JsonSerializer.Serialize(award, JsonOptions);
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_ContractAwardRaw_Upsert",
+                cancellationToken, ("@ContractId", contractId), ("@JsonPayload", payload));
+
+            await SaveContractAwardChildrenAsync(connection, transaction, id, award, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveSpendingAwardsAsync(
+        PostUsaSpendingAwardsResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var result in response.Results)
+        {
+            var generatedId = GetString(result, "generated_internal_id") ?? GetString(result, "internal_id");
+            if (string.IsNullOrWhiteSpace(generatedId))
+            {
+                throw new InvalidOperationException("USAspending.gov returned a result without its required internal_id.");
+            }
+
+            var awardId = GetString(result, "Award ID");
+            var id = await UpsertSpendingAwardAsync(connection, transaction, generatedId, result, cancellationToken);
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_SpendingAwardRaw_Upsert",
+                cancellationToken,
+                ("@AwardId", awardId), ("@GeneratedAwardId", generatedId),
+                ("@JsonPayload", JsonSerializer.Serialize(result, JsonOptions)));
+
+            await SaveSpendingAwardChildrenAsync(connection, transaction, id, result, cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task<SqlConnection> OpenConnectionAsync(CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection to enable database persistence.");
+        }
+
+        var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        return connection;
+    }
+
+    private static async Task<Guid> UpsertOpportunityAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        SamContractOpportunity opportunity,
+        CancellationToken cancellationToken)
+    {
+        var responseDeadline = ParseDateTime(opportunity.ResponseDeadline);
+        var award = opportunity.Award;
+        await using var command = CreateCommand(connection, transaction, "dbo.usp_Opportunity_Upsert",
+            ("@NoticeId", opportunity.NoticeId),
+            ("@SolicitationNumber", opportunity.SolicitationNumber), ("@Title", opportunity.Title),
+            ("@NoticeType", opportunity.Type), ("@BaseType", opportunity.BaseType),
+            ("@PostedDate", ParseDateTime(opportunity.PostedDate)), ("@ResponseDeadline", responseDeadline),
+            ("@ArchiveDate", ParseDateTime(opportunity.ArchiveDate)),
+            ("@SetAsideCode", opportunity.SetAsideCode),
+            ("@SetAsideDescription", opportunity.TypeOfSetAsideDescription ?? opportunity.SetAside),
+            ("@NaicsCode", opportunity.NaicsCode), ("@ClassificationCode", opportunity.ClassificationCode),
+            ("@Description", opportunity.Description), ("@UiLink", opportunity.UiLink),
+            ("@AdditionalInfoLink", opportunity.AdditionalInfoLink),
+            ("@AgencyHierarchy", opportunity.FullParentPathName ?? opportunity.Department),
+            ("@AgencyCodeHierarchy", opportunity.FullParentPathCode), ("@SubTier", opportunity.SubTier),
+            ("@Office", opportunity.Office), ("@Active", opportunity.Active),
+            ("@OrganizationType", opportunity.OrganizationType), ("@AwardDate", award?.Date),
+            ("@AwardNumber", award?.Number), ("@AwardAmount", award?.Amount),
+            ("@AwardeeName", award?.Awardee?.Name), ("@AwardeeUei", award?.Awardee?.UeiSam),
+            ("@OfficeCity", opportunity.OfficeAddress?.City), ("@OfficeState", opportunity.OfficeAddress?.State),
+            ("@OfficeZipCode", opportunity.OfficeAddress?.ZipCode ?? opportunity.OfficeAddress?.Zip),
+            ("@OfficeCountryCode", opportunity.OfficeAddress?.CountryCode));
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is Guid id ? id : throw new InvalidOperationException("Database did not return the saved opportunity id.");
+    }
+
+    private static async Task InsertOpportunityLocationAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid opportunityId,
+        string locationType,
+        string? street1,
+        string? street2,
+        string? city,
+        string? cityCode,
+        string? stateCode,
+        string? stateName,
+        string? zipCode,
+        string? countryCode,
+        string? countryName,
+        CancellationToken cancellationToken)
+    {
+        await ExecuteAsync(connection, transaction,
+            "dbo.usp_OpportunityLocation_Insert",
+            cancellationToken,
+            ("@OpportunityId", opportunityId), ("@LocationType", locationType), ("@Street1", street1),
+            ("@Street2", street2), ("@City", city), ("@CityCode", cityCode),
+            ("@StateCode", stateCode), ("@StateName", stateName), ("@ZipCode", zipCode),
+            ("@CountryCode", countryCode), ("@CountryName", countryName));
+    }
+
+    private static string BuildContractId(SamContractAwardSummary award)
+    {
+        var contract = award.ContractId;
+        if (contract is null || string.IsNullOrWhiteSpace(contract.Piid))
+        {
+            throw new InvalidOperationException("SAM.gov returned a contract award without contractId.piid; the record cannot be persisted.");
+        }
+
+        return string.Join("|", contract.Subtier?.Code, contract.Piid, contract.ModificationNumber, contract.TransactionNumber);
+    }
+
+    private static async Task<Guid> UpsertContractAwardAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string contractId,
+        SamContractAwardSummary award,
+        CancellationToken cancellationToken)
+    {
+        var id = award.ContractId!;
+        var core = award.CoreData;
+        var details = award.AwardDetails;
+        var dollars = details?.Dollars;
+        var dates = details?.Dates;
+        var contractType = core?.AwardOrIdvType?.Name;
+        var awardType = core?.AwardOrIdv;
+        var competition = details?.CompetitionInformation ?? (SamContractAwardDetailedCompetitionInformation?)null;
+        var setAside = competition?.TypeOfSetAside?.Name ?? core?.CompetitionInformation?.TypeOfSetAside?.Name;
+        var extent = competition?.ExtentCompeted?.Name ?? core?.CompetitionInformation?.ExtentCompeted?.Name;
+        var naics = core?.ProductOrServiceInformation?.PrincipalNaics?.FirstOrDefault()?.Code;
+        var product = core?.ProductOrServiceInformation?.ProductOrService;
+        var obligation = ParseDecimal(dollars?.ActionObligation);
+        var potentialValue = ParseDecimal(dollars?.BaseAndExercisedOptionsValue);
+        var allOptionsValue = ParseDecimal(dollars?.BaseAndAllOptionsValue);
+
+        var contracting = core?.FederalOrganization?.ContractingInformation;
+        var awardeeData = details?.AwardeeData;
+        var awardeeHeader = awardeeData?.AwardeeHeader;
+        var uei = awardeeData?.AwardeeUeiInformation;
+        await using var command = CreateCommand(connection, transaction, "dbo.usp_ContractAward_Upsert",
+            ("@ContractId", contractId), ("@Piid", id.Piid), ("@ReferencedIdvPiid", id.ReferencedIdvPiid),
+            ("@AwardType", awardType), ("@ContractType", contractType), ("@SolicitationId", core?.SolicitationId),
+            ("@AwardAmount", obligation), ("@PotentialValue", potentialValue), ("@BaseAndAllOptionsValue", allOptionsValue),
+            ("@DateSigned", ParseDateTime(dates?.DateSigned)), ("@EffectiveDate", ParseDateTime(dates?.PeriodOfPerformanceStartDate)),
+            ("@CurrentCompletionDate", ParseDateTime(dates?.CurrentCompletionDate)),
+            ("@UltimateCompletionDate", ParseDateTime(dates?.UltimateCompletionDate)),
+            ("@NaicsCode", naics), ("@PscCode", product?.Code), ("@SetAsideType", setAside),
+            ("@ExtentCompeted", extent), ("@SubtierCode", id.Subtier?.Code),
+            ("@SubtierName", id.Subtier?.Name), ("@ModificationNumber", id.ModificationNumber),
+            ("@TransactionNumber", id.TransactionNumber), ("@SolicitationDate", ParseDateTime(core?.SolicitationDate)),
+            ("@CoreVersionId", core?.CoreVersionId), ("@ProductOrServiceName", product?.Name),
+            ("@AwardeeName", awardeeHeader?.LegalBusinessName ?? awardeeHeader?.AwardeeName),
+            ("@AwardeeUei", uei?.UniqueEntityId), ("@AwardeeCageCode", uei?.CageCode));
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is Guid awardId ? awardId : throw new InvalidOperationException("Database did not return the saved contract award id.");
+    }
+
+    private static async Task SaveContractAwardChildrenAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid awardId,
+        SamContractAwardSummary award,
+        CancellationToken cancellationToken)
+    {
+        await ExecuteAsync(connection, transaction,
+            "dbo.usp_ContractAward_DeleteChildren",
+            cancellationToken, ("@AwardId", awardId));
+
+        var federal = award.CoreData?.FederalOrganization;
+        var contracting = federal?.ContractingInformation;
+        var funding = federal?.FundingInformation;
+        if (contracting is not null || funding is not null)
+        {
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_ContractAwardOrganization_Insert",
+                cancellationToken,
+                ("@AwardId", awardId), ("@AwardingAgency", contracting?.ContractingDepartment?.Name),
+                ("@AwardingSubAgency", contracting?.ContractingSubtier?.Name), ("@FundingAgency", funding?.FundingDepartment?.Name),
+                ("@FundingSubAgency", funding?.FundingSubtier?.Name), ("@ContractingOffice", contracting?.ContractingOffice?.Name),
+                ("@ContractingDepartmentCode", contracting?.ContractingDepartment?.Code),
+                ("@ContractingSubAgencyCode", contracting?.ContractingSubtier?.Code),
+                ("@ContractingOfficeCode", contracting?.ContractingOffice?.Code),
+                ("@FundingDepartmentCode", funding?.FundingDepartment?.Code),
+                ("@FundingSubAgencyCode", funding?.FundingSubtier?.Code), ("@FundingOfficeCode", funding?.FundingOffice?.Code));
+        }
+
+        var competition = award.AwardDetails?.CompetitionInformation;
+        if (competition is not null)
+        {
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_ContractAwardCompetition_Insert",
+                cancellationToken,
+                ("@AwardId", awardId), ("@ExtentCompeted", competition.ExtentCompeted?.Name),
+                ("@NumberOfOffers", ParseInt(competition.NumberOfOffersReceived ?? competition.IdvNumberOfOffersReceived)),
+                ("@SolicitedSourceCount", null), ("@SetAsideType", competition.TypeOfSetAside?.Name ?? competition.IdvTypeOfSetAside?.Name),
+                ("@SolicitationProcedures", competition.SolicitationProcedures?.Name),
+                ("@SourceSelectionProcess", competition.SourceSelectionProcess?.Name));
+        }
+
+        var vendor = award.AwardDetails?.AwardeeData;
+        if (vendor is null || (vendor.AwardeeHeader is null && vendor.AwardeeUeiInformation is null && vendor.AwardeeLocation is null))
+        {
+            return;
+        }
+
+        var vendorId = Guid.NewGuid();
+        var header = vendor.AwardeeHeader;
+        var uei = vendor.AwardeeUeiInformation;
+        await ExecuteAsync(connection, transaction,
+            "dbo.usp_ContractAwardVendor_Insert",
+            cancellationToken,
+            ("@VendorId", vendorId), ("@AwardId", awardId), ("@Uei", uei?.UniqueEntityId),
+            ("@CageCode", uei?.CageCode), ("@VendorName", header?.LegalBusinessName ?? header?.AwardeeName),
+            ("@ParentVendorName", uei?.AwardeeUltimateParentName ?? uei?.AwardeeImmediateParentName),
+            ("@AlternateName", header?.AwardeeAlternateName), ("@ImmediateParentUei", uei?.AwardeeImmediateParentUei),
+            ("@UltimateParentUei", uei?.AwardeeUltimateParentUniqueEntityId));
+
+        var location = vendor.AwardeeLocation;
+        if (location is not null)
+        {
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_ContractAwardVendorLocation_Insert",
+                cancellationToken,
+                ("@VendorId", vendorId), ("@StreetAddress1", location.StreetAddress1), ("@StreetAddress2", location.StreetAddress2),
+                ("@City", location.City), ("@StateCode", location.State?.Code), ("@StateName", location.State?.Name),
+                ("@CountryCode", location.Country?.Code), ("@CountryName", location.Country?.Name), ("@ZipCode", location.Zip),
+                ("@CongressionalDistrict", location.CongressionalDistrict), ("@PhoneNumber", location.PhoneNumber),
+                ("@FaxNumber", location.FaxNumber));
+        }
+    }
+
+    private static async Task<Guid> UpsertSpendingAwardAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string generatedId,
+        IReadOnlyDictionary<string, JsonElement> result,
+        CancellationToken cancellationToken)
+    {
+        var amount = GetDecimal(result, "Award Amount");
+        var totalOutlays = GetDecimal(result, "Total Outlays");
+        await using var command = CreateCommand(connection, transaction, "dbo.usp_SpendingAward_Upsert",
+            ("@GeneratedAwardId", generatedId), ("@AwardId", GetString(result, "Award ID")),
+            ("@AwardType", GetString(result, "Award Type") ?? GetString(result, "Contract Award Type")),
+            ("@AwardAmount", amount), ("@PotentialAwardAmount", GetDecimal(result, "Loan Value")),
+            ("@ContractDescription", GetString(result, "Description")),
+            ("@SignedDate", ParseDateTime(GetString(result, "Base Obligation Date"))),
+            ("@StartDate", ParseDateTime(GetString(result, "Start Date") ?? GetString(result, "Period of Performance Start Date"))),
+            ("@EndDate", ParseDateTime(GetString(result, "End Date") ?? GetString(result, "Period of Performance Current End Date"))),
+            ("@NaicsCode", GetString(result, "NAICS") ?? GetString(result, "NAICS Code")),
+            ("@NaicsDescription", null), ("@PscCode", GetString(result, "PSC") ?? GetString(result, "PSC Code")),
+            ("@TotalOutlays", totalOutlays), ("@BaseObligationDate", ParseDateTime(GetString(result, "Base Obligation Date"))),
+            ("@LastModifiedDate", ParseDateTime(GetString(result, "Last Modified Date"))),
+            ("@AwardingAgencyCode", GetString(result, "Awarding Agency Code")),
+            ("@AwardingAgency", GetString(result, "Awarding Agency")),
+            ("@AwardingSubAgencyCode", GetString(result, "Awarding Sub Agency Code")),
+            ("@AwardingSubAgency", GetString(result, "Awarding Sub Agency")),
+            ("@FundingAgencyCode", GetString(result, "Funding Agency Code")),
+            ("@FundingAgency", GetString(result, "Funding Agency")),
+            ("@FundingSubAgencyCode", GetString(result, "Funding Sub Agency Code")),
+            ("@FundingSubAgency", GetString(result, "Funding Sub Agency")),
+            ("@PlaceOfPerformanceCityCode", GetString(result, "Place of Performance City Code")),
+            ("@PlaceOfPerformanceStateCode", GetString(result, "Place of Performance State Code")),
+            ("@PlaceOfPerformanceCountryCode", GetString(result, "Place of Performance Country Code")),
+            ("@PlaceOfPerformanceZip5", GetString(result, "Place of Performance Zip5")),
+            ("@Covid19Obligations", GetDecimal(result, "COVID-19 Obligations")),
+            ("@Covid19Outlays", GetDecimal(result, "COVID-19 Outlays")),
+            ("@InfrastructureObligations", GetDecimal(result, "Infrastructure Obligations")),
+            ("@InfrastructureOutlays", GetDecimal(result, "Infrastructure Outlays")));
+        var savedId = await command.ExecuteScalarAsync(cancellationToken);
+        return savedId is Guid id ? id : throw new InvalidOperationException("Database did not return the saved spending award id.");
+    }
+
+    private static async Task SaveSpendingAwardChildrenAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid awardId,
+        IReadOnlyDictionary<string, JsonElement> result,
+        CancellationToken cancellationToken)
+    {
+        await ExecuteAsync(connection, transaction,
+            "dbo.usp_SpendingAward_DeleteChildren",
+            cancellationToken, ("@AwardId", awardId));
+
+        var recipientName = GetString(result, "Recipient Name") ?? GetString(result, "Sub-Awardee Name");
+        var uei = GetString(result, "Recipient UEI") ?? GetString(result, "Sub-Recipient UEI");
+        var recipientId = GetString(result, "recipient_id") ?? GetString(result, "sub_award_recipient_id");
+        var duns = GetString(result, "Recipient DUNS Number");
+        if (recipientName is not null || uei is not null || recipientId is not null || duns is not null)
+        {
+            var recipientRecordId = Guid.NewGuid();
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_SpendingAwardRecipient_Insert",
+                cancellationToken,
+                ("@RecipientId", recipientRecordId), ("@AwardId", awardId), ("@RecipientName", recipientName),
+                ("@Uei", uei), ("@ParentRecipient", GetString(result, "Prime Recipient Name")),
+                ("@ExternalRecipientId", recipientId), ("@DunsNumber", duns));
+
+            if (TryGetObject(result, "Recipient Location", out var location))
+            {
+                await ExecuteAsync(connection, transaction,
+                    "dbo.usp_SpendingAwardRecipientLocation_Insert",
+                    cancellationToken,
+                    ("@RecipientId", recipientRecordId), ("@Address1", GetString(location, "address_line1") ?? GetString(location, "address_line_1")),
+                    ("@Address2", GetString(location, "address_line2") ?? GetString(location, "address_line_2")),
+                    ("@City", GetString(location, "city_name") ?? GetString(location, "city")),
+                    ("@StateCode", GetString(location, "state_code") ?? GetString(location, "state")),
+                    ("@ZipCode", GetString(location, "zip5") ?? GetString(location, "zip")),
+                    ("@Country", GetString(location, "country_name") ?? GetString(location, "country_code") ?? GetString(location, "country")));
+            }
+        }
+
+        var agencyColumns = new[]
+        {
+            GetString(result, "Awarding Agency"), GetString(result, "Awarding Sub Agency"),
+            GetString(result, "Funding Agency"), GetString(result, "Funding Sub Agency")
+        };
+        if (agencyColumns.Any(value => value is not null))
+        {
+            await ExecuteAsync(connection, transaction,
+                "dbo.usp_SpendingAwardAgency_Insert",
+                cancellationToken,
+                ("@AwardId", awardId), ("@AwardingAgency", agencyColumns[0]), ("@AwardingSubAgency", agencyColumns[1]),
+                ("@FundingAgency", agencyColumns[2]), ("@FundingSubAgency", agencyColumns[3]),
+                ("@AwardingAgencyCode", GetString(result, "Awarding Agency Code")),
+                ("@AwardingSubAgencyCode", GetString(result, "Awarding Sub Agency Code")),
+                ("@FundingAgencyCode", GetString(result, "Funding Agency Code")),
+                ("@FundingSubAgencyCode", GetString(result, "Funding Sub Agency Code")));
+        }
+    }
+
+    private static SqlCommand CreateCommand(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string procedureName,
+        params (string Name, object? Value)[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandTimeout = 120;
+        command.CommandType = System.Data.CommandType.StoredProcedure;
+        command.CommandText = procedureName;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        return command;
+    }
+
+    private static async Task ExecuteAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string sql,
+        CancellationToken cancellationToken,
+        params (string Name, object? Value)[] parameters)
+    {
+        await using var command = CreateCommand(connection, transaction, sql, parameters);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static string? GetString(IReadOnlyDictionary<string, JsonElement> values, string key)
+    {
+        return values.TryGetValue(key, out var value) ? JsonElementToString(value) : null;
+    }
+
+    private static string? GetString(JsonElement value, string key)
+    {
+        return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property)
+            ? JsonElementToString(property)
+            : null;
+    }
+
+    private static bool TryGetObject(IReadOnlyDictionary<string, JsonElement> values, string key, out JsonElement value)
+    {
+        if (values.TryGetValue(key, out value) && value.ValueKind == JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? JsonElementToString(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
+        JsonValueKind.Null or JsonValueKind.Undefined => null,
+        _ => value.GetRawText()
+    };
+
+    private static decimal? GetDecimal(IReadOnlyDictionary<string, JsonElement> values, string key)
+    {
+        if (!values.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number)
+            ? number
+            : decimal.TryParse(JsonElementToString(value), NumberStyles.Number, CultureInfo.InvariantCulture, out number)
+                ? number
+                : null;
+    }
+
+    private static decimal? ParseDecimal(string? value) =>
+        decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    private static int? ParseInt(string? value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    private static DateTime? ParseDateTime(string? value) =>
+        DateTime.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var result) ? result : null;
+}

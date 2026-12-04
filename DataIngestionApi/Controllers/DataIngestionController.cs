@@ -9,7 +9,8 @@ namespace DataIngestionApi.Controllers;
 public sealed class DataIngestionController(
     SamContractOpportunitiesClient opportunitiesClient,
     UsaSpendingAwardsClient awardsClient,
-    SamContractAwardsClient contractAwardsClient) : ControllerBase
+    SamContractAwardsClient contractAwardsClient,
+    GovernmentDataRepository dataRepository) : ControllerBase
 {
     [HttpGet("contract-opportunities", Name = "GetContractOpportunities")]
     [ProducesResponseType(typeof(GetSamContractOpportunitiesResponse), StatusCodes.Status200OK)]
@@ -22,6 +23,7 @@ public sealed class DataIngestionController(
         try
         {
             var opportunities = await opportunitiesClient.GetContractOpportunitiesAsync(input, cancellationToken);
+            await dataRepository.SaveOpportunitiesAsync(opportunities, cancellationToken);
             return Ok(opportunities);
         }
         catch (HttpRequestException exception)
@@ -47,6 +49,7 @@ public sealed class DataIngestionController(
         try
         {
             var awards = await awardsClient.SearchAsync(request, cancellationToken);
+            await dataRepository.SaveSpendingAwardsAsync(awards, cancellationToken);
             return Ok(awards);
         }
         catch (HttpRequestException exception)
@@ -80,6 +83,7 @@ public sealed class DataIngestionController(
             }
 
             var awards = await contractAwardsClient.GetSamContractAwardsAsync(input, cancellationToken, apiRoles);
+            await dataRepository.SaveContractAwardsAsync(awards, cancellationToken);
             return Ok(awards);
         }
         catch (HttpRequestException exception)
