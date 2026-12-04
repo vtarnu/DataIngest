@@ -1,0 +1,29 @@
+@DataIngestionApi_HostAddress = http://localhost:5100
+
+GET {{DataIngestionApi_HostAddress}}/DataIngestion/contract-opportunities?postedFrom=01/01/2026&postedTo=01/31/2026&limit=10&offset=0
+Accept: application/json
+
+###
+
+GET {{DataIngestionApi_HostAddress}}/DataIngestion/contract-awards?limit=10&offset=0&naicsCode=541512&fiscalYear=2025
+Accept: application/json
+
+###
+
+POST {{DataIngestionApi_HostAddress}}/DataIngestion/usaspending-awards
+Content-Type: application/json
+
+{
+  "filters": {
+    "naics_codes": ["541512"]
+  },
+  "fields": [
+    "Award ID",
+    "Recipient Name",
+    "Award Amount"
+  ],
+  "page": 1,
+  "limit": 100
+}
+
+###
