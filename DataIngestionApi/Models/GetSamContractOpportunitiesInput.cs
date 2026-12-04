@@ -26,6 +26,12 @@ public sealed class GetSamContractOpportunitiesInput : IValidatableObject
 
     public string? OrganizationName { get; init; }
 
+    public string? DepartmentName { get; init; }
+
+    public string? SubtierName { get; init; }
+
+    public string? Status { get; init; }
+
     public string? TypeOfSetAside { get; init; }
 
     public string? TypeOfSetAsideDescription { get; init; }

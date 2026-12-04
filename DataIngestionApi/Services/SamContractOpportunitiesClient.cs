@@ -36,6 +36,9 @@ public sealed class SamContractOpportunitiesClient(HttpClient httpClient, IConfi
         AddIfPresent(query, "zip", input.Zip);
         AddIfPresent(query, "organizationCode", input.OrganizationCode);
         AddIfPresent(query, "organizationName", input.OrganizationName);
+        AddIfPresent(query, "deptname", input.DepartmentName);
+        AddIfPresent(query, "subtier", input.SubtierName);
+        AddIfPresent(query, "status", input.Status);
         AddIfPresent(query, "typeOfSetAside", input.TypeOfSetAside);
         AddIfPresent(query, "typeOfSetAsideDescription", input.TypeOfSetAsideDescription);
         AddIfPresent(query, "ncode", input.NaicsCode);

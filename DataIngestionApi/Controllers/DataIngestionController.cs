@@ -62,16 +62,24 @@ public sealed class DataIngestionController(
     }
 
     [HttpGet("contract-awards", Name = "GetSamContractAwards")]
+    [Produces("application/json", "text/csv")]
     [ProducesResponseType(typeof(GetSamContractAwardsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
-    public async Task<ActionResult<GetSamContractAwardsResponse>> GetSamContractAwards(
+    public async Task<IActionResult> GetSamContractAwards(
         [FromQuery] GetSamContractAwardsInput input,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromHeader(Name = "x-Api-Roles")] string? apiRoles)
     {
         try
         {
-            var awards = await contractAwardsClient.GetSamContractAwardsAsync(input, cancellationToken);
+            if (string.Equals(input.Format, "csv", StringComparison.OrdinalIgnoreCase))
+            {
+                var csv = await contractAwardsClient.GetSamContractAwardsCsvAsync(input, cancellationToken, apiRoles);
+                return Content(csv, "text/csv; charset=utf-8");
+            }
+
+            var awards = await contractAwardsClient.GetSamContractAwardsAsync(input, cancellationToken, apiRoles);
             return Ok(awards);
         }
         catch (HttpRequestException exception)

@@ -11,7 +11,34 @@ public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguratio
 
     public async Task<GetSamContractAwardsResponse> GetSamContractAwardsAsync(
         GetSamContractAwardsInput input,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? apiRoles = null)
+    {
+        using var request = CreateRequest(input, apiRoles);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        EnsureSuccessStatusCode(response);
+        EnsureMediaType(response, "application/json");
+
+        return await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(cancellationToken)
+            ?? throw new HttpRequestException(
+                "SAM.gov returned an empty contract-awards response.",
+                null,
+                HttpStatusCode.BadGateway);
+    }
+
+    public async Task<string> GetSamContractAwardsCsvAsync(
+        GetSamContractAwardsInput input,
+        CancellationToken cancellationToken,
+        string? apiRoles = null)
+    {
+        using var request = CreateRequest(input, apiRoles);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        EnsureSuccessStatusCode(response);
+        EnsureMediaType(response, "text/csv");
+        return await response.Content.ReadAsStringAsync(cancellationToken);
+    }
+
+    private HttpRequestMessage CreateRequest(GetSamContractAwardsInput input, string? apiRoles)
     {
         var apiKey = configuration["SAM_API_KEY"];
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -26,46 +53,52 @@ public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguratio
             ["offset"] = input.Offset.ToString(CultureInfo.InvariantCulture)
         };
 
-        AddIfPresent(query, "q", input.Query);
-        AddIfPresent(query, "piid", input.Piid);
-        AddIfPresent(query, "awardOrIDV", input.AwardOrIdv);
-        AddIfPresent(query, "awardOrIDVTypeCode", input.AwardOrIdvTypeCode);
-        AddIfPresent(query, "naicsCode", input.NaicsCode);
-        AddIfPresent(query, "awardeeCageCode", input.AwardeeCageCode);
-        AddIfPresent(query, "awardeeUniqueEntityId", input.AwardeeUniqueEntityId);
-        AddIfPresent(query, "awardeeLegalBusinessName", input.AwardeeLegalBusinessName);
-        AddIfPresent(query, "contractingDepartmentName", input.ContractingDepartmentName);
-        AddIfPresent(query, "contractingSubtierName", input.ContractingSubtierName);
-        AddIfPresent(query, "contractingOfficeCode", input.ContractingOfficeCode);
-        AddIfPresent(query, "dateSigned", input.DateSigned);
-        AddIfPresent(query, "fiscalYear", input.FiscalYear);
-        AddIfPresent(query, "includeSections", input.IncludeSections);
-
-        if (input.DeletedStatus)
+        foreach (var property in typeof(GetSamContractAwardsInput).GetProperties())
         {
-            query["deletedStatus"] = "yes";
+            var parameter = property.GetCustomAttributes(typeof(SamContractAwardsQueryAttribute), false)
+                .Cast<SamContractAwardsQueryAttribute>()
+                .SingleOrDefault();
+            if (parameter is null)
+            {
+                continue;
+            }
+
+            var value = property.GetValue(input);
+            if (value is string text && !string.IsNullOrWhiteSpace(text))
+            {
+                query[parameter.Name] = text;
+            }
         }
 
         var queryString = string.Join("&", query.Select(pair =>
             $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
-        using var response = await httpClient.GetAsync($"{ApiEndpoint}?{queryString}", cancellationToken);
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiEndpoint}?{queryString}");
+        request.Headers.Accept.ParseAdd(
+            string.Equals(input.Format, "csv", StringComparison.OrdinalIgnoreCase) ? "text/csv" : "application/json");
+        if (!string.IsNullOrWhiteSpace(apiRoles))
+        {
+            request.Headers.Add("x-Api-Roles", apiRoles);
+        }
+
+        return request;
+    }
+
+    private static void EnsureSuccessStatusCode(HttpResponseMessage response)
+    {
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException("SAM.gov contract-awards API returned an unsuccessful response.", null, response.StatusCode);
         }
-
-        return await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(cancellationToken)
-            ?? throw new HttpRequestException(
-                "SAM.gov returned an empty contract-awards response.",
-                null,
-                HttpStatusCode.BadGateway);
     }
 
-    private static void AddIfPresent(IDictionary<string, string> query, string name, string? value)
+    private static void EnsureMediaType(HttpResponseMessage response, string expectedMediaType)
     {
-        if (!string.IsNullOrWhiteSpace(value))
+        if (!string.Equals(response.Content.Headers.ContentType?.MediaType, expectedMediaType, StringComparison.OrdinalIgnoreCase))
         {
-            query[name] = value;
+            throw new HttpRequestException(
+                $"SAM.gov returned an unexpected contract-awards media type; expected {expectedMediaType}.",
+                null,
+                HttpStatusCode.BadGateway);
         }
     }
 }
