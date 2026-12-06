@@ -6,6 +6,7 @@ builder.Services.AddControllers();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractOpportunitiesClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractAwardsClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.UsaSpendingAwardsClient>();
+builder.Services.AddHostedService<DataIngestionApi.Services.GovernmentDataSyncService>();
 builder.Services.AddScoped<DataIngestionApi.Services.GovernmentDataRepository>(services =>
 {
     var connectionString = services.GetRequiredService<IConfiguration>().GetConnectionString("DefaultConnection");

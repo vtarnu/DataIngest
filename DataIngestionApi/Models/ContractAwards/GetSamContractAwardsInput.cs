@@ -47,6 +47,12 @@ public sealed class GetSamContractAwardsInput : IValidatableObject
     [SamContractAwardsQuery("dateSigned")]
     public string? DateSigned { get; init; }
 
+    [SamContractAwardsQuery("dateSignedFrom")]
+    public string? DateSignedFrom { get; init; }
+
+    [SamContractAwardsQuery("dateSignedTo")]
+    public string? DateSignedTo { get; init; }
+
     [SamContractAwardsQuery("fiscalYear")]
     public string? FiscalYear { get; init; }
 

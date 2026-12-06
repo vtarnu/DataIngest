@@ -10,6 +10,40 @@ public sealed class SamContractOpportunitiesClient(HttpClient httpClient, IConfi
     private const string ApiEndpoint = "https://api.sam.gov/opportunities/v2/search";
 
     public async Task<GetSamContractOpportunitiesResponse> GetContractOpportunitiesAsync(
+        DateTime postedFrom,
+        DateTime postedTo,
+        int limit,
+        int offset,
+        CancellationToken cancellationToken)
+    {
+        var apiKey = configuration["SAM_API_KEY"];
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException("Configure the SAM_API_KEY environment variable with a SAM.gov public API key.");
+        }
+
+        var query = new Dictionary<string, string>
+        {
+            ["api_key"] = apiKey,
+            ["postedFrom"] = postedFrom.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture),
+            ["postedTo"] = postedTo.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture),
+            ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
+            ["offset"] = offset.ToString(CultureInfo.InvariantCulture)
+        };
+
+        var queryString = string.Join("&", query.Select(pair =>
+            $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
+        using var response = await httpClient.GetAsync($"{ApiEndpoint}?{queryString}", cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException("SAM.gov returned an unsuccessful response.", null, response.StatusCode);
+        }
+
+        return await response.Content.ReadFromJsonAsync<GetSamContractOpportunitiesResponse>(cancellationToken)
+            ?? throw new HttpRequestException("SAM.gov returned an empty opportunities response.", null, HttpStatusCode.BadGateway);
+    }
+
+    public async Task<GetSamContractOpportunitiesResponse> GetContractOpportunitiesAsync(
         GetSamContractOpportunitiesInput input,
         CancellationToken cancellationToken)
     {

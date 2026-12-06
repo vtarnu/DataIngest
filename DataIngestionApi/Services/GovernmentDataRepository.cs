@@ -9,6 +9,115 @@ public sealed class GovernmentDataRepository(string connectionString)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    public async Task<DateTime?> GetLastSuccessfulSyncUtcAsync(string sourceName, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = System.Data.CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_DataSyncState_GetLastSuccessful";
+        command.Parameters.AddWithValue("@SourceName", sourceName);
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is DateTime value ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : null;
+    }
+
+    public async Task SaveScheduledOpportunitiesAsync(
+        GetSamContractOpportunitiesResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var opportunity in response.OpportunitiesData)
+        {
+            if (string.IsNullOrWhiteSpace(opportunity.NoticeId))
+            {
+                throw new InvalidOperationException("SAM.gov returned an opportunity without a noticeId; the record cannot be persisted.");
+            }
+
+            await ExecuteAsync(connection, transaction, "dbo.usp_Opportunity_ScheduledUpsert", cancellationToken,
+                ("@NoticeId", opportunity.NoticeId), ("@Title", opportunity.Title),
+                ("@Agency", opportunity.FullParentPathName ?? opportunity.Department), ("@NoticeType", opportunity.Type),
+                ("@PostedDate", ParseDateTime(opportunity.PostedDate)),
+                ("@ResponseDeadline", ParseDateTime(opportunity.ResponseDeadline)),
+                ("@NaicsCode", opportunity.NaicsCode), ("@SetAsideCode", opportunity.SetAsideCode),
+                ("@Description", opportunity.Description), ("@UiLink", opportunity.UiLink));
+            await ExecuteAsync(connection, transaction, "dbo.usp_OpportunityRaw_Upsert", cancellationToken,
+                ("@NoticeId", opportunity.NoticeId),
+                ("@JsonPayload", JsonSerializer.Serialize(opportunity, JsonOptions)));
+        }
+
+        await RecordSuccessfulSyncAsync(connection, transaction, "SAM_OPPORTUNITIES", cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveScheduledSpendingAwardsAsync(
+        PostUsaSpendingAwardsResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var result in response.Results)
+        {
+            var awardId = GetString(result, "Award ID");
+            if (string.IsNullOrWhiteSpace(awardId))
+            {
+                throw new InvalidOperationException("USAspending.gov returned a result without its required Award ID.");
+            }
+
+            var generatedId = GetString(result, "generated_internal_id") ?? GetString(result, "internal_id") ?? awardId;
+            await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAward_ScheduledUpsert", cancellationToken,
+                ("@AwardId", awardId), ("@RecipientName", GetString(result, "Recipient Name")),
+                ("@AwardingAgency", GetString(result, "Awarding Agency")),
+                ("@AwardAmount", GetDecimal(result, "Award Amount") ?? GetDecimal(result, "Loan Value")),
+                ("@SignedDate", ParseDateTime(GetString(result, "Base Obligation Date") ?? GetString(result, "Issued Date"))),
+                ("@StartDate", ParseDateTime(GetString(result, "Start Date") ?? GetString(result, "Period of Performance Start Date"))),
+                ("@EndDate", ParseDateTime(GetString(result, "End Date") ?? GetString(result, "Period of Performance Current End Date"))),
+                ("@NaicsCode", GetString(result, "NAICS") ?? GetString(result, "NAICS Code")),
+                ("@AwardDescription", GetString(result, "Description")));
+            await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAwardRaw_ScheduledUpsert", cancellationToken,
+                ("@AwardId", awardId), ("@GeneratedAwardId", generatedId),
+                ("@JsonPayload", JsonSerializer.Serialize(result, JsonOptions)));
+        }
+
+        await RecordSuccessfulSyncAsync(connection, transaction, "USA_SPENDING", cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveScheduledContractAwardsAsync(
+        GetSamContractAwardsResponse response,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+
+        foreach (var award in response.AwardSummary)
+        {
+            var contractId = BuildContractId(award);
+            var contract = award.ContractId!;
+            var details = award.AwardDetails;
+            var vendor = details?.AwardeeData;
+            var agency = award.CoreData?.FederalOrganization?.ContractingInformation?.ContractingDepartment?.Name;
+            var competition = details?.CompetitionInformation;
+            var naics = award.CoreData?.ProductOrServiceInformation?.PrincipalNaics?.FirstOrDefault()?.Code;
+            await ExecuteAsync(connection, transaction, "dbo.usp_ContractAward_ScheduledUpsert", cancellationToken,
+                ("@ContractId", contractId), ("@Piid", contract.Piid),
+                ("@VendorName", vendor?.AwardeeHeader?.LegalBusinessName ?? vendor?.AwardeeHeader?.AwardeeName),
+                ("@VendorUei", vendor?.AwardeeUeiInformation?.UniqueEntityId), ("@AwardingAgency", agency),
+                ("@AwardAmount", ParseDecimal(details?.Dollars?.ActionObligation)),
+                ("@DateSigned", ParseDateTime(details?.Dates?.DateSigned)),
+                ("@CurrentCompletionDate", ParseDateTime(details?.Dates?.CurrentCompletionDate)),
+                ("@UltimateCompletionDate", ParseDateTime(details?.Dates?.UltimateCompletionDate)),
+                ("@NaicsCode", naics),
+                ("@SetAsideType", competition?.TypeOfSetAside?.Name ?? award.CoreData?.CompetitionInformation?.TypeOfSetAside?.Name));
+            await ExecuteAsync(connection, transaction, "dbo.usp_ContractAwardRaw_Upsert", cancellationToken,
+                ("@ContractId", contractId), ("@JsonPayload", JsonSerializer.Serialize(award, JsonOptions)));
+        }
+
+        await RecordSuccessfulSyncAsync(connection, transaction, "SAM_CONTRACT_AWARDS", cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     public async Task SaveOpportunitiesAsync(
         GetSamContractOpportunitiesResponse response,
         CancellationToken cancellationToken)
@@ -94,6 +203,7 @@ public sealed class GovernmentDataRepository(string connectionString)
             }
         }
 
+        await RecordSuccessfulSyncAsync(connection, transaction, "SAM_OPPORTUNITIES", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -116,6 +226,7 @@ public sealed class GovernmentDataRepository(string connectionString)
             await SaveContractAwardChildrenAsync(connection, transaction, id, award, cancellationToken);
         }
 
+        await RecordSuccessfulSyncAsync(connection, transaction, "SAM_CONTRACT_AWARDS", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -145,8 +256,17 @@ public sealed class GovernmentDataRepository(string connectionString)
             await SaveSpendingAwardChildrenAsync(connection, transaction, id, result, cancellationToken);
         }
 
+        await RecordSuccessfulSyncAsync(connection, transaction, "USA_SPENDING", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    private static Task RecordSuccessfulSyncAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string sourceName,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(connection, transaction, "dbo.usp_DataSyncState_RecordSuccess",
+            cancellationToken, ("@SourceName", sourceName));
 
     private async Task<SqlConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
