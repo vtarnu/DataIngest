@@ -1,0 +1,94 @@
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+using GovernmentDataAiWorker.Models.AgencyRecommendations;
+using GovernmentDataAiWorker.Services;
+
+namespace GovernmentDataAiWorker;
+
+public sealed class AgencyRecommendationWorker(
+    AgencyRecommendationRepository repository,
+    IServiceScopeFactory scopeFactory,
+    IOptions<WorkerOptions> options,
+    ILogger<AgencyRecommendationWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var settings = options.Value;
+        Guid? afterCompanyId = null;
+        string? afterAgencyName = null;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.PollIntervalSeconds));
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            IReadOnlyList<AgencyRecommendationInput> inputs;
+            try
+            {
+                inputs = await repository.GetPendingAsync(
+                    afterCompanyId, afterAgencyName, settings.BatchSize, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Unable to read agency recommendations; retrying after the poll interval.");
+                await timer.WaitForNextTickAsync(stoppingToken);
+                afterCompanyId = null;
+                afterAgencyName = null;
+                continue;
+            }
+
+            if (inputs.Count == 0)
+            {
+                afterCompanyId = null;
+                afterAgencyName = null;
+                await timer.WaitForNextTickAsync(stoppingToken);
+                continue;
+            }
+
+            foreach (var input in inputs)
+            {
+                afterCompanyId = input.CompanyId;
+                afterAgencyName = input.AgencyName;
+                try
+                {
+                    await using var scope = scopeFactory.CreateAsyncScope();
+                    var aiService = scope.ServiceProvider.GetRequiredService<IAgencyRecommendationService>();
+                    var result = await aiService.GenerateRecommendationAsync(input, stoppingToken);
+                    var recommendation = new AIAgencyRecommendation(
+                        Guid.NewGuid(),
+                        input.CompanyId,
+                        input.AgencyName,
+                        result.RecommendationScore,
+                        JsonSerializer.Serialize(new
+                        {
+                            result.Rationale,
+                            result.SupportingEvidence,
+                            result.Uncertainties
+                        }),
+                        input.CompanyProfileGeneratedUtc,
+                        input.SourceLastSyncedUtc);
+                    await repository.SaveAsync(recommendation, stoppingToken);
+                    logger.LogInformation(
+                        "Generated agency recommendation for company {CompanyId} and agency {AgencyName} with score {RecommendationScore}.",
+                        input.CompanyId,
+                        input.AgencyName,
+                        result.RecommendationScore);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(
+                        exception,
+                        "Agency recommendation generation or persistence failed for company {CompanyId} and agency {AgencyName}.",
+                        input.CompanyId,
+                        input.AgencyName);
+                }
+            }
+        }
+    }
+}

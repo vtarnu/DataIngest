@@ -1,0 +1,26 @@
+namespace GovernmentDataAiWorker.Models.OpportunityScores;
+
+public sealed record OpportunityScoreInput(
+    Guid CompanyId,
+    string? CompanyName,
+    string? CompanyExecutiveSummary,
+    string? CoreCapabilitiesJson,
+    string? IndustryKeywordsJson,
+    string? PreferredAgenciesJson,
+    string? PreferredNaicsJson,
+    Guid OpportunityId,
+    string? NoticeId,
+    string? Title,
+    string? Agency,
+    string? NaicsCode,
+    string? SetAsideCode,
+    DateTime? ResponseDeadline,
+    string? OpportunitySummary,
+    string? KeywordsJson,
+    string? RequiredCapabilitiesJson,
+    string? RecommendedBusinessTypesJson,
+    int? ComplexityScore,
+    string? EstimatedContractSizeCategory,
+    DateTime? CompanyProfileGeneratedUtc,
+    DateTime? OpportunityProfileGeneratedUtc,
+    DateTime? OpportunityLastSyncedUtc);
