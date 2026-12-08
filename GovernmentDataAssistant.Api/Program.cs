@@ -1,5 +1,7 @@
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Azure.Communication.Email;
+using Azure.Identity;
 using GovernmentDataAssistant.Api.Assistant;
 using GovernmentDataAssistant.Api.Data;
 using GovernmentDataAssistant.Api.Identity;
@@ -52,6 +54,31 @@ if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection through a secure configuration provider.");
 }
 
+var emailEndpointSetting = builder.Configuration["AzureCommunicationServices:Endpoint"];
+var emailSenderAddress = builder.Configuration["EmailDigest:SenderAddress"];
+var emailDigestConfigured = !string.IsNullOrWhiteSpace(emailEndpointSetting)
+    && !string.IsNullOrWhiteSpace(emailSenderAddress);
+if ((!string.IsNullOrWhiteSpace(emailEndpointSetting) || !string.IsNullOrWhiteSpace(emailSenderAddress))
+    && !emailDigestConfigured)
+{
+    throw new InvalidOperationException("Configure both AzureCommunicationServices:Endpoint and EmailDigest:SenderAddress to enable email digests.");
+}
+
+if (emailDigestConfigured
+    && (!Uri.TryCreate(emailEndpointSetting, UriKind.Absolute, out var emailEndpoint)
+        || emailEndpoint.Scheme != Uri.UriSchemeHttps))
+{
+    throw new InvalidOperationException("Configure AzureCommunicationServices:Endpoint as the HTTPS endpoint of your Azure Communication Services resource.");
+}
+
+var dailySendHourUtc = builder.Configuration.GetValue("EmailDigest:DailySendHourUtc", 13);
+if (dailySendHourUtc is < 0 or > 23)
+{
+    throw new InvalidOperationException("Configure EmailDigest:DailySendHourUtc between 0 and 23.");
+}
+
+var emailDigestOptions = new EmailDigestOptions(emailDigestConfigured, emailSenderAddress, dailySendHourUtc);
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -97,13 +124,22 @@ if (allowedOrigins.Length > 0)
 builder.Services.AddSingleton(new AssistantDataRepository(connectionString));
 builder.Services.AddSingleton(new UserCompanyRepository(connectionString));
 builder.Services.AddSingleton(new SamEntityRepository(connectionString));
+builder.Services.AddSingleton(new EmailSubscriptionRepository(connectionString));
+builder.Services.AddSingleton(emailDigestOptions);
 builder.Services.AddSingleton<AuthenticatedUserService>();
 builder.Services.AddSingleton<SamEntityVerificationService>();
+if (emailDigestConfigured)
+{
+    builder.Services.AddSingleton(new EmailClient(new Uri(emailEndpointSetting!), new DefaultAzureCredential()));
+    builder.Services.AddSingleton<IAiDigestEmailSender, AzureCommunicationEmailSender>();
+    builder.Services.AddHostedService<DailyAiDigestBackgroundService>();
+}
 builder.Services.AddScoped<AssistantAgent>();
 builder.Services.AddHttpClient<IAzureOpenAiToolClient, AzureOpenAiToolClient>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
 });
+builder.Services.AddSingleton(TimeProvider.System);
 
 var app = builder.Build();
 app.UseExceptionHandler();

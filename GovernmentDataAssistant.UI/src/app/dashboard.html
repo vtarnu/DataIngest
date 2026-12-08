@@ -1,0 +1,193 @@
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Government Data Assistant home">
+    <span class="brand-mark" aria-hidden="true">G</span>
+    <span>Government Data Assistant</span>
+  </a>
+  @if (account) {
+    <div class="account-actions">
+      <span class="account-email">{{ user?.email || account.username }}</span>
+      <button class="button button-quiet" type="button" (click)="signOut()">Sign out</button>
+    </div>
+  }
+</header>
+
+<main class="page-shell">
+  @if (isLoading) {
+    <section class="loading-card" aria-live="polite">Loading your workspace…</section>
+  } @else if (!account) {
+    <section class="welcome-card">
+      <p class="eyebrow">AI-powered government opportunities</p>
+      <h1>Find opportunities that fit your business.</h1>
+      <p class="welcome-copy">Sign in to manage your company profile, get daily AI opportunity emails, and ask questions about your matches.</p>
+      @if (!identityConfigured) {
+        <p class="notice notice-warning" role="status">Configure the Entra External ID SPA settings in <code>public/app-config.json</code> to enable sign-in.</p>
+      }
+      <button class="button button-primary button-large" type="button" [disabled]="!identityConfigured" (click)="signIn()">
+        Sign in / Sign up
+      </button>
+      <p class="small-copy">Your organization’s sign-up and sign-in policy is managed by Microsoft Entra External ID.</p>
+    </section>
+  } @else {
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">Your workspace</p>
+        <h1>Welcome{{ user?.email ? ', ' + user?.email : '' }}</h1>
+        <p>Manage your business profile and stay on top of AI-matched opportunities.</p>
+      </div>
+    </section>
+
+    @if (message) {
+      <p class="notice notice-success" role="status">{{ message }}</p>
+    }
+    @if (errorMessage) {
+      <p class="notice notice-error" role="alert">{{ errorMessage }}</p>
+    }
+
+    <div class="workspace-grid">
+      <section class="panel profile-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Company profile</p>
+            <h2>Your business details</h2>
+          </div>
+          @if (profiles.length > 0) {
+            <label class="profile-picker">
+              <span class="visually-hidden">Choose a company profile</span>
+              <select [(ngModel)]="selectedProfileId" (ngModelChange)="onProfileChanged()">
+                @for (profile of profiles; track profile.id) {
+                  <option [value]="profile.id">{{ profile.companyName }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+
+        @if (selectedProfile; as profile) {
+          <div class="profile-summary">
+            <div class="profile-summary-title">
+              <h3>{{ profile.companyName }}</h3>
+              <span class="role-badge">{{ profile.membershipRole }}</span>
+            </div>
+            @if (profile.website) {
+              <p><span class="detail-label">Website</span> <a [href]="profile.website" target="_blank" rel="noopener noreferrer">{{ profile.website }}</a></p>
+            }
+            @if (profile.primaryNAICS) {
+              <p><span class="detail-label">Primary NAICS</span> {{ profile.primaryNAICS }}</p>
+            }
+            @if (profile.samUei) {
+              <p><span class="detail-label">SAM UEI</span> {{ profile.samUei }}</p>
+              <p><span class="detail-label">SAM status</span> {{ profile.isSAMRegistered ? 'Active' : 'Not active' }}
+                @if (profile.samVerificationCurrent) { <span class="status-pill">Recently verified</span> }
+              </p>
+            } @else {
+              <p class="small-copy">No SAM.gov entity is linked. A UEI is optional.</p>
+            }
+            @if (profile.description) {
+              <p class="profile-description">{{ profile.description }}</p>
+            }
+          </div>
+
+          <div class="subscription-box">
+            <div>
+              <h3>Daily AI opportunity digest</h3>
+              <p>Get a daily email with up to five current opportunity matches ranked for this company.</p>
+              @if (subscription; as preference) {
+                @if (!preference.deliveryConfigured) {
+                  <p class="small-copy">Email delivery is not configured by the service yet.</p>
+                } @else if (!preference.emailVerified) {
+                  <p class="small-copy">A verified email address from your sign-in provider is needed to subscribe.</p>
+                } @else {
+                  <p class="small-copy">Delivered to {{ preference.email }}.</p>
+                }
+              }
+            </div>
+            @if (subscription; as preference) {
+              <button
+                class="button"
+                [class.button-primary]="!preference.enabled"
+                [class.button-quiet]="preference.enabled"
+                type="button"
+                [disabled]="isUpdatingSubscription || !preference.deliveryConfigured || (!preference.enabled && !preference.emailVerified)"
+                [attr.aria-pressed]="preference.enabled"
+                (click)="toggleSubscription()">
+                @if (isUpdatingSubscription) { Updating… } @else if (preference.enabled) { Unsubscribe } @else { Subscribe }
+              </button>
+            }
+          </div>
+        } @else {
+          <div class="empty-state">
+            <h3>No company profile yet</h3>
+            <p>Create a profile below. It will be linked to your signed-in account automatically.</p>
+          </div>
+        }
+
+        <details class="create-profile" [open]="profiles.length === 0">
+          <summary>{{ profiles.length === 0 ? 'Create your company profile' : 'Add another company profile' }}</summary>
+          <form #profileFormElement="ngForm" (ngSubmit)="createProfile()">
+            <label>
+              Company name <span aria-hidden="true">*</span>
+              <input name="companyName" [(ngModel)]="profileForm.companyName" required maxlength="250" autocomplete="organization">
+            </label>
+            <label>
+              Website
+              <input name="website" [(ngModel)]="profileForm.website" type="url" maxlength="250" placeholder="https://example.com" autocomplete="url">
+            </label>
+            <label>
+              Primary NAICS
+              <input name="primaryNAICS" [(ngModel)]="profileForm.primaryNAICS" inputmode="numeric" maxlength="6" placeholder="6-digit industry code">
+            </label>
+            <label>
+              SAM.gov UEI <span class="optional-label">optional</span>
+              <input name="samUei" [(ngModel)]="profileForm.samUei" minlength="12" maxlength="12" placeholder="12-character UEI">
+              <span class="field-hint">If provided, the API verifies the UEI with SAM.gov before linking it.</span>
+            </label>
+            <label>
+              Capabilities
+              <textarea name="capabilities" [(ngModel)]="profileForm.capabilities" maxlength="12000" rows="3" placeholder="Describe your company's capabilities"></textarea>
+            </label>
+            <label>
+              Company description
+              <textarea name="description" [(ngModel)]="profileForm.description" maxlength="20000" rows="4" placeholder="Share your experience and focus areas"></textarea>
+            </label>
+            <button class="button button-primary" type="submit" [disabled]="profileFormElement.invalid || isSavingProfile">
+              @if (isSavingProfile) { Creating… } @else { Create company profile }
+            </button>
+          </form>
+        </details>
+      </section>
+
+      <section class="panel assistant-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Opportunity assistant</p>
+            <h2>Ask about your matches</h2>
+          </div>
+          <span class="ai-indicator" aria-label="AI powered">AI</span>
+        </div>
+        @if (selectedProfile?.aiCompanyProfileId) {
+          <p>Ask a question about opportunities scored for {{ selectedProfile?.companyName }}.</p>
+          <form #questionForm="ngForm" (ngSubmit)="askAssistant()">
+            <label for="assistant-question">Your question</label>
+            <textarea id="assistant-question" name="question" [(ngModel)]="question" required maxlength="4000" rows="5" placeholder="Which open opportunities best match my capabilities?"></textarea>
+            <button class="button button-primary" type="submit" [disabled]="questionForm.invalid || isAsking">
+              @if (isAsking) { Thinking… } @else { Ask assistant }
+            </button>
+          </form>
+          @if (answer) {
+            <div class="answer-box" aria-live="polite">
+              <h3>Answer</h3>
+              <p>{{ answer }}</p>
+            </div>
+          }
+        } @else {
+          <div class="empty-state">
+            <h3>AI matching data is not linked yet</h3>
+            <p>The assistant becomes available when an AI company profile exists for this company's verified UEI. Creating a company profile does not guarantee that AI-worker data is already available.</p>
+          </div>
+        }
+      </section>
+    </div>
+  }
+</main>
+
+<footer class="page-footer">Government Data Assistant · Your profile and email preferences are managed securely.</footer>
