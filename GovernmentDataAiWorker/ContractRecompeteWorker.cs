@@ -19,7 +19,7 @@ public sealed class ContractRecompeteWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<ContractAwardRecord> contracts;
+            IReadOnlyList<AiContractAwardRecord> contracts;
             try
             {
                 contracts = await repository.GetPendingAsync(
@@ -52,7 +52,7 @@ public sealed class ContractRecompeteWorker(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var aiService = scope.ServiceProvider.GetRequiredService<IContractRecompeteAiService>();
                     var result = await aiService.GenerateRecompeteAsync(contract, stoppingToken);
-                    var recompete = new AIContractRecompete(
+                    var recompete = new AiContractRecompete(
                         Guid.NewGuid(),
                         contract.Id,
                         contract.VendorName ?? contract.AwardeeName,

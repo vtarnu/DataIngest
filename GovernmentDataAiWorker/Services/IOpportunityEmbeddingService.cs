@@ -5,7 +5,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public interface IOpportunityEmbeddingService
 {
-    Task<OpportunityEmbeddingResult> GenerateEmbeddingAsync(
-        OpportunityRecord opportunity,
+    Task<AiOpportunityEmbeddingResult> GenerateEmbeddingAsync(
+        AiOpportunityRecord opportunity,
         CancellationToken cancellationToken);
 }

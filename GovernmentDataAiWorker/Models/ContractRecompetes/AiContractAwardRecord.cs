@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.ContractRecompetes;
 
-public sealed record ContractAwardRecord(
+public sealed record AiContractAwardRecord(
     Guid Id,
     string ContractId,
     string? Piid,

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace GovernmentDataAiWorker.Models.OpportunityScores;
 
-public sealed class OpportunityScoreResult
+public sealed class AiOpportunityScoreResult
 {
     [JsonPropertyName("score")]
     public decimal Score { get; init; }

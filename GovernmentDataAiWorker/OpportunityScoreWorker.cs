@@ -20,7 +20,7 @@ public sealed class OpportunityScoreWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<OpportunityScoreInput> inputs;
+            IReadOnlyList<AiOpportunityScoreInput> inputs;
             try
             {
                 inputs = await repository.GetPendingAsync(
@@ -56,7 +56,7 @@ public sealed class OpportunityScoreWorker(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var aiService = scope.ServiceProvider.GetRequiredService<IOpportunityScoringService>();
                     var result = await aiService.GenerateScoreAsync(input, stoppingToken);
-                    var score = new AIOpportunityScore(
+                    var score = new AiOpportunityScore(
                         Guid.NewGuid(),
                         input.CompanyId,
                         input.OpportunityId,

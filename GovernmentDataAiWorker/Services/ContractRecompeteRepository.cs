@@ -6,7 +6,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class ContractRecompeteRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<ContractAwardRecord>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiContractAwardRecord>> GetPendingAsync(
         Guid? afterContractAwardId,
         int batchSize,
         CancellationToken cancellationToken)
@@ -23,11 +23,11 @@ public sealed class ContractRecompeteRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var contracts = new List<ContractAwardRecord>(batchSize);
+        var contracts = new List<AiContractAwardRecord>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            contracts.Add(new ContractAwardRecord(
+            contracts.Add(new AiContractAwardRecord(
                 reader.GetGuid(0),
                 reader.GetString(1),
                 ReadString(reader, 2),
@@ -54,7 +54,7 @@ public sealed class ContractRecompeteRepository(string connectionString)
     }
 
     public async Task SaveAsync(
-        AIContractRecompete recompete,
+        AiContractRecompete recompete,
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);

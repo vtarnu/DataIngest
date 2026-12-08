@@ -52,8 +52,8 @@ public sealed class AgencyRecommendationService : IAgencyRecommendationService
         completionEndpoint = new Uri($"{resourceUri.GetLeftPart(UriPartial.Authority)}/openai/v1/chat/completions");
     }
 
-    public async Task<AgencyRecommendationResult> GenerateRecommendationAsync(
-        AgencyRecommendationInput input,
+    public async Task<AiAgencyRecommendationResult> GenerateRecommendationAsync(
+        AiAgencyRecommendationInput input,
         CancellationToken cancellationToken)
     {
         var sourceJson = JsonSerializer.Serialize(new
@@ -137,13 +137,13 @@ public sealed class AgencyRecommendationService : IAgencyRecommendationService
             throw new InvalidOperationException("Azure OpenAI returned an empty agency recommendation.");
         }
 
-        var result = JsonSerializer.Deserialize<AgencyRecommendationResult>(content, JsonOptions)
+        var result = JsonSerializer.Deserialize<AiAgencyRecommendationResult>(content, JsonOptions)
             ?? throw new InvalidOperationException("Azure OpenAI returned an empty agency recommendation.");
         Validate(result);
         return result;
     }
 
-    private static void Validate(AgencyRecommendationResult result)
+    private static void Validate(AiAgencyRecommendationResult result)
     {
         if (result.RecommendationScore is < 0 or > 100)
         {

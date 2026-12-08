@@ -17,7 +17,7 @@ public sealed class CompetitorProfileWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<CompetitorProfileRecord> profiles;
+            IReadOnlyList<AiCompetitorProfileRecord> profiles;
             try
             {
                 profiles = await repository.GetPendingAsync(afterVendorName, settings.BatchSize, stoppingToken);

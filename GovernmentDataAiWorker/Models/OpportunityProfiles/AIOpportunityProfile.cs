@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.OpportunityProfiles;
 
-public sealed record AIOpportunityProfile(
+public sealed record AiOpportunityProfile(
     Guid OpportunityId,
     string Summary,
     string KeywordsJson,

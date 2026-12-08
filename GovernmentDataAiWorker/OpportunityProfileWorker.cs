@@ -20,7 +20,7 @@ public sealed class OpportunityProfileWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<OpportunityRecord> opportunities;
+            IReadOnlyList<AiOpportunityRecord> opportunities;
             try
             {
                 opportunities = await repository.GetPendingAsync(
@@ -69,7 +69,7 @@ public sealed class OpportunityProfileWorker(
         }
     }
 
-    private static AIOpportunityProfile ToEntity(Guid opportunityId, OpportunityProfileResult profile) => new(
+    private static AiOpportunityProfile ToEntity(Guid opportunityId, AiOpportunityProfileResult profile) => new(
         opportunityId,
         profile.Summary,
         JsonSerializer.Serialize(profile.Keywords),

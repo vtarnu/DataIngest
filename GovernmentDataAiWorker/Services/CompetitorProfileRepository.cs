@@ -6,7 +6,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class CompetitorProfileRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<CompetitorProfileRecord>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiCompetitorProfileRecord>> GetPendingAsync(
         string? afterVendorName,
         int batchSize,
         CancellationToken cancellationToken)
@@ -23,11 +23,11 @@ public sealed class CompetitorProfileRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var profiles = new List<CompetitorProfileRecord>(batchSize);
+        var profiles = new List<AiCompetitorProfileRecord>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            profiles.Add(new CompetitorProfileRecord(
+            profiles.Add(new AiCompetitorProfileRecord(
                 reader.GetString(0),
                 reader.GetString(1),
                 reader.GetString(2),
@@ -38,7 +38,7 @@ public sealed class CompetitorProfileRepository(string connectionString)
         return profiles;
     }
 
-    public async Task SaveAsync(CompetitorProfileRecord profile, CancellationToken cancellationToken)
+    public async Task SaveAsync(AiCompetitorProfileRecord profile, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);

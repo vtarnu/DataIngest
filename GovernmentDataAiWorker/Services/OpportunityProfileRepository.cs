@@ -7,7 +7,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class OpportunityProfileRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<OpportunityRecord>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiOpportunityRecord>> GetPendingAsync(
         Guid? afterOpportunityId,
         int batchSize,
         CancellationToken cancellationToken)
@@ -24,11 +24,11 @@ public sealed class OpportunityProfileRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var opportunities = new List<OpportunityRecord>(batchSize);
+        var opportunities = new List<AiOpportunityRecord>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            opportunities.Add(new OpportunityRecord(
+            opportunities.Add(new AiOpportunityRecord(
                 reader.GetGuid(0),
                 reader.IsDBNull(1) ? null : reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -42,7 +42,7 @@ public sealed class OpportunityProfileRepository(string connectionString)
     }
 
     public async Task SaveAsync(
-        AIOpportunityProfile profile,
+        AiOpportunityProfile profile,
         DateTime? sourceLastSyncedUtc,
         CancellationToken cancellationToken)
     {

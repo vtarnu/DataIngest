@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.OpportunityScores;
 
-public sealed record AIOpportunityScore(
+public sealed record AiOpportunityScore(
     Guid Id,
     Guid CompanyId,
     Guid OpportunityId,

@@ -4,7 +4,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public interface IAgencyRecommendationService
 {
-    Task<AgencyRecommendationResult> GenerateRecommendationAsync(
-        AgencyRecommendationInput input,
+    Task<AiAgencyRecommendationResult> GenerateRecommendationAsync(
+        AiAgencyRecommendationInput input,
         CancellationToken cancellationToken);
 }

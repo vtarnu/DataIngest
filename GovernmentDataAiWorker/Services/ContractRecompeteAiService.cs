@@ -62,8 +62,8 @@ public sealed class ContractRecompeteAiService : IContractRecompeteAiService
         completionEndpoint = new Uri($"{resourceUri.GetLeftPart(UriPartial.Authority)}/openai/v1/chat/completions");
     }
 
-    public async Task<ContractRecompeteResult> GenerateRecompeteAsync(
-        ContractAwardRecord contractAward,
+    public async Task<AiContractRecompeteResult> GenerateRecompeteAsync(
+        AiContractAwardRecord contractAward,
         CancellationToken cancellationToken)
     {
         var sourceJson = JsonSerializer.Serialize(new
@@ -155,7 +155,7 @@ public sealed class ContractRecompeteAiService : IContractRecompeteAiService
             throw new InvalidOperationException("Azure OpenAI returned an empty recompete estimate.");
         }
 
-        var result = JsonSerializer.Deserialize<ContractRecompeteResult>(content, JsonOptions)
+        var result = JsonSerializer.Deserialize<AiContractRecompeteResult>(content, JsonOptions)
             ?? throw new InvalidOperationException("Azure OpenAI returned an empty recompete estimate.");
         Validate(result);
         return result;
@@ -179,7 +179,7 @@ public sealed class ContractRecompeteAiService : IContractRecompeteAiService
     private static string? FormatDate(DateOnly? value) =>
         value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static void Validate(ContractRecompeteResult result)
+    private static void Validate(AiContractRecompeteResult result)
     {
         if (result.ConfidenceScore is < 0 or > 100)
         {

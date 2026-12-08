@@ -53,8 +53,8 @@ public sealed class CompanyProfileAiService : ICompanyProfileAiService
         completionEndpoint = new Uri($"{resourceUri.GetLeftPart(UriPartial.Authority)}/openai/v1/chat/completions");
     }
 
-    public async Task<CompanyProfileResult> GenerateProfileAsync(
-        CompanyProfileInput input,
+    public async Task<AiCompanyProfileResult> GenerateProfileAsync(
+        AiCompanyProfileInput input,
         CancellationToken cancellationToken)
     {
         using var evidenceDocument = JsonDocument.Parse(input.CompanyEvidenceJson);
@@ -132,13 +132,13 @@ public sealed class CompanyProfileAiService : ICompanyProfileAiService
             throw new InvalidOperationException("Azure OpenAI returned an empty company profile.");
         }
 
-        var profile = JsonSerializer.Deserialize<CompanyProfileResult>(content, JsonOptions)
+        var profile = JsonSerializer.Deserialize<AiCompanyProfileResult>(content, JsonOptions)
             ?? throw new InvalidOperationException("Azure OpenAI returned an empty company profile.");
         Validate(profile);
         return profile;
     }
 
-    private static void Validate(CompanyProfileResult profile)
+    private static void Validate(AiCompanyProfileResult profile)
     {
         if (string.IsNullOrWhiteSpace(profile.ExecutiveSummary) || profile.ExecutiveSummary.Length > 12000)
         {

@@ -1,6 +1,6 @@
 # Government Data AI Worker
 
-This separate worker enriches existing `dbo.Opportunities` rows and analyzes existing contract and spending awards. It does not call or modify the ingestion service. Its profile, embedding, recompete, competitor-profile, and recommendation processors run independently and poll the database, so one processor can retry without blocking another.
+This separate worker enriches existing `dbo.Opportunities` rows and analyzes existing contract and spending awards. It does not call or modify the ingestion service. Its profile, embedding, recompete, competitor-profile, and recommendation processors run independently and poll the database, so one processor can retry without blocking another. Model types and files under `Models` use the `Ai` prefix to distinguish worker models from ingestion/API models.
 
 ## Configuration
 

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace GovernmentDataAiWorker.Models.AgencyRecommendations;
 
-public sealed class AgencyRecommendationResult
+public sealed class AiAgencyRecommendationResult
 {
     [JsonPropertyName("recommendationScore")]
     public int RecommendationScore { get; init; }

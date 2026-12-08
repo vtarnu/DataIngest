@@ -6,7 +6,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class OpportunityScoreRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<OpportunityScoreInput>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiOpportunityScoreInput>> GetPendingAsync(
         Guid? afterCompanyId,
         Guid? afterOpportunityId,
         int batchSize,
@@ -28,11 +28,11 @@ public sealed class OpportunityScoreRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var scores = new List<OpportunityScoreInput>(batchSize);
+        var scores = new List<AiOpportunityScoreInput>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            scores.Add(new OpportunityScoreInput(
+            scores.Add(new AiOpportunityScoreInput(
                 reader.GetGuid(0),
                 ReadString(reader, 1),
                 ReadString(reader, 2),
@@ -61,7 +61,7 @@ public sealed class OpportunityScoreRepository(string connectionString)
         return scores;
     }
 
-    public async Task SaveAsync(AIOpportunityScore score, CancellationToken cancellationToken)
+    public async Task SaveAsync(AiOpportunityScore score, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);

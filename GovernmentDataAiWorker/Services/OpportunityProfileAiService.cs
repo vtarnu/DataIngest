@@ -66,8 +66,8 @@ public sealed class OpportunityProfileAiService : IOpportunityProfileService
         completionEndpoint = new Uri($"{resourceUri.GetLeftPart(UriPartial.Authority)}/openai/v1/chat/completions");
     }
 
-    public async Task<OpportunityProfileResult> GenerateProfileAsync(
-        OpportunityRecord opportunity,
+    public async Task<AiOpportunityProfileResult> GenerateProfileAsync(
+        AiOpportunityRecord opportunity,
         CancellationToken cancellationToken)
     {
         var sourceJson = JsonSerializer.Serialize(new
@@ -151,13 +151,13 @@ public sealed class OpportunityProfileAiService : IOpportunityProfileService
             throw new InvalidOperationException("Azure OpenAI returned an empty opportunity profile.");
         }
 
-        var profile = JsonSerializer.Deserialize<OpportunityProfileResult>(content, JsonOptions)
+        var profile = JsonSerializer.Deserialize<AiOpportunityProfileResult>(content, JsonOptions)
             ?? throw new InvalidOperationException("Azure OpenAI returned an empty opportunity profile.");
         Validate(profile);
         return profile;
     }
 
-    private static void Validate(OpportunityProfileResult profile)
+    private static void Validate(AiOpportunityProfileResult profile)
     {
         if (string.IsNullOrWhiteSpace(profile.Summary) || profile.Summary.Length > 12000)
         {

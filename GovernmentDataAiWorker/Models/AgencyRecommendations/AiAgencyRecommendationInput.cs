@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.AgencyRecommendations;
 
-public sealed record AgencyRecommendationInput(
+public sealed record AiAgencyRecommendationInput(
     Guid CompanyId,
     string AgencyName,
     string? ExecutiveSummary,

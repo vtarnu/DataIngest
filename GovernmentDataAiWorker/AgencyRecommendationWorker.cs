@@ -20,7 +20,7 @@ public sealed class AgencyRecommendationWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<AgencyRecommendationInput> inputs;
+            IReadOnlyList<AiAgencyRecommendationInput> inputs;
             try
             {
                 inputs = await repository.GetPendingAsync(
@@ -56,7 +56,7 @@ public sealed class AgencyRecommendationWorker(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var aiService = scope.ServiceProvider.GetRequiredService<IAgencyRecommendationService>();
                     var result = await aiService.GenerateRecommendationAsync(input, stoppingToken);
-                    var recommendation = new AIAgencyRecommendation(
+                    var recommendation = new AiAgencyRecommendation(
                         Guid.NewGuid(),
                         input.CompanyId,
                         input.AgencyName,

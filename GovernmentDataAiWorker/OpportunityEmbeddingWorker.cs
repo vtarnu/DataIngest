@@ -27,7 +27,7 @@ public sealed class OpportunityEmbeddingWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<OpportunityRecord> opportunities;
+            IReadOnlyList<AiOpportunityRecord> opportunities;
             try
             {
                 opportunities = await repository.GetPendingAsync(
@@ -60,7 +60,7 @@ public sealed class OpportunityEmbeddingWorker(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var embeddingService = scope.ServiceProvider.GetRequiredService<IOpportunityEmbeddingService>();
                     var result = await embeddingService.GenerateEmbeddingAsync(opportunity, stoppingToken);
-                    var embedding = new AIOpportunityEmbedding(
+                    var embedding = new AiOpportunityEmbedding(
                         opportunity.Id,
                         result.EmbeddingVersion,
                         JsonSerializer.Serialize(result.Vector),

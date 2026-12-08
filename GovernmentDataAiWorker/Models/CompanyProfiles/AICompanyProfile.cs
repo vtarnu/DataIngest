@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.CompanyProfiles;
 
-public sealed record AICompanyProfile(
+public sealed record AiCompanyProfile(
     string CompanyUei,
     string CompanyName,
     string ExecutiveSummary,

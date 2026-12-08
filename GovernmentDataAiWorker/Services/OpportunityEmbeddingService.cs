@@ -47,8 +47,8 @@ public sealed class OpportunityEmbeddingService : IOpportunityEmbeddingService
 
     public string EmbeddingVersion { get; }
 
-    public async Task<OpportunityEmbeddingResult> GenerateEmbeddingAsync(
-        OpportunityRecord opportunity,
+    public async Task<AiOpportunityEmbeddingResult> GenerateEmbeddingAsync(
+        AiOpportunityRecord opportunity,
         CancellationToken cancellationToken)
     {
         var input = BuildEmbeddingInput(opportunity);
@@ -92,10 +92,10 @@ public sealed class OpportunityEmbeddingService : IOpportunityEmbeddingService
             }
         }
 
-        return new OpportunityEmbeddingResult(EmbeddingVersion, vector);
+        return new AiOpportunityEmbeddingResult(EmbeddingVersion, vector);
     }
 
-    private static string BuildEmbeddingInput(OpportunityRecord opportunity)
+    private static string BuildEmbeddingInput(AiOpportunityRecord opportunity)
     {
         var input = $"Title: {opportunity.Title ?? string.Empty}\n" +
                     $"Agency: {opportunity.Agency ?? string.Empty}\n" +

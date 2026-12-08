@@ -54,8 +54,8 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
         completionEndpoint = new Uri($"{resourceUri.GetLeftPart(UriPartial.Authority)}/openai/v1/chat/completions");
     }
 
-    public async Task<OpportunityScoreResult> GenerateScoreAsync(
-        OpportunityScoreInput input,
+    public async Task<AiOpportunityScoreResult> GenerateScoreAsync(
+        AiOpportunityScoreInput input,
         CancellationToken cancellationToken)
     {
         var sourceJson = JsonSerializer.Serialize(input, JsonOptions);
@@ -126,13 +126,13 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
             throw new InvalidOperationException("Azure OpenAI returned an empty opportunity score.");
         }
 
-        var result = JsonSerializer.Deserialize<OpportunityScoreResult>(content, JsonOptions)
+        var result = JsonSerializer.Deserialize<AiOpportunityScoreResult>(content, JsonOptions)
             ?? throw new InvalidOperationException("Azure OpenAI returned an empty opportunity score.");
         Validate(result);
         return result;
     }
 
-    private static void Validate(OpportunityScoreResult result)
+    private static void Validate(AiOpportunityScoreResult result)
     {
         if (result.Score is < 0 or > 100)
         {

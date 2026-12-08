@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace GovernmentDataAiWorker.Models.CompanyProfiles;
 
-public sealed class CompanyProfileResult
+public sealed class AiCompanyProfileResult
 {
     [JsonPropertyName("executiveSummary")]
     public string ExecutiveSummary { get; init; } = string.Empty;

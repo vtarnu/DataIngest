@@ -5,7 +5,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public interface IOpportunityProfileService
 {
-    Task<OpportunityProfileResult> GenerateProfileAsync(
-        OpportunityRecord opportunity,
+    Task<AiOpportunityProfileResult> GenerateProfileAsync(
+        AiOpportunityRecord opportunity,
         CancellationToken cancellationToken);
 }

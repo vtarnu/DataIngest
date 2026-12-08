@@ -4,7 +4,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public interface IContractRecompeteAiService
 {
-    Task<ContractRecompeteResult> GenerateRecompeteAsync(
-        ContractAwardRecord contractAward,
+    Task<AiContractRecompeteResult> GenerateRecompeteAsync(
+        AiContractAwardRecord contractAward,
         CancellationToken cancellationToken);
 }

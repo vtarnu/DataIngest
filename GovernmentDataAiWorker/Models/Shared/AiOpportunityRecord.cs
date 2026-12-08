@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.Shared;
 
-public sealed record OpportunityRecord(
+public sealed record AiOpportunityRecord(
     Guid Id,
     string? Title,
     string? Agency,

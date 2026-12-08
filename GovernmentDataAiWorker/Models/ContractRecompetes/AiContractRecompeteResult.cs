@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace GovernmentDataAiWorker.Models.ContractRecompetes;
 
-public sealed class ContractRecompeteResult
+public sealed class AiContractRecompeteResult
 {
     [JsonPropertyName("estimatedRecompeteDate")]
     public string? EstimatedRecompeteDate { get; init; }

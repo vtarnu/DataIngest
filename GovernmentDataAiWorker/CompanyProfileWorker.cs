@@ -19,7 +19,7 @@ public sealed class CompanyProfileWorker(
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            IReadOnlyList<CompanyProfileInput> companies;
+            IReadOnlyList<AiCompanyProfileInput> companies;
             try
             {
                 companies = await repository.GetPendingAsync(afterCompanyUei, settings.BatchSize, stoppingToken);
@@ -51,7 +51,7 @@ public sealed class CompanyProfileWorker(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var aiService = scope.ServiceProvider.GetRequiredService<ICompanyProfileAiService>();
                     var result = await aiService.GenerateProfileAsync(company, stoppingToken);
-                    var profile = new AICompanyProfile(
+                    var profile = new AiCompanyProfile(
                         company.CompanyUei,
                         company.CompanyName,
                         result.ExecutiveSummary,

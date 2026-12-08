@@ -6,7 +6,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class AgencyRecommendationRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<AgencyRecommendationInput>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiAgencyRecommendationInput>> GetPendingAsync(
         Guid? afterCompanyId,
         string? afterAgencyName,
         int batchSize,
@@ -28,11 +28,11 @@ public sealed class AgencyRecommendationRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var recommendations = new List<AgencyRecommendationInput>(batchSize);
+        var recommendations = new List<AiAgencyRecommendationInput>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            recommendations.Add(new AgencyRecommendationInput(
+            recommendations.Add(new AiAgencyRecommendationInput(
                 reader.GetGuid(0),
                 reader.GetString(1),
                 ReadString(reader, 2),
@@ -48,7 +48,7 @@ public sealed class AgencyRecommendationRepository(string connectionString)
         return recommendations;
     }
 
-    public async Task SaveAsync(AIAgencyRecommendation recommendation, CancellationToken cancellationToken)
+    public async Task SaveAsync(AiAgencyRecommendation recommendation, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);

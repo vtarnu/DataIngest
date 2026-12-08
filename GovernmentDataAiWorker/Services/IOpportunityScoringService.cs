@@ -4,7 +4,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public interface IOpportunityScoringService
 {
-    Task<OpportunityScoreResult> GenerateScoreAsync(
-        OpportunityScoreInput input,
+    Task<AiOpportunityScoreResult> GenerateScoreAsync(
+        AiOpportunityScoreInput input,
         CancellationToken cancellationToken);
 }

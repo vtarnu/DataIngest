@@ -6,7 +6,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class CompanyProfileRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<CompanyProfileInput>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiCompanyProfileInput>> GetPendingAsync(
         string? afterCompanyUei,
         int batchSize,
         CancellationToken cancellationToken)
@@ -23,11 +23,11 @@ public sealed class CompanyProfileRepository(string connectionString)
         });
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
 
-        var companies = new List<CompanyProfileInput>(batchSize);
+        var companies = new List<AiCompanyProfileInput>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            companies.Add(new CompanyProfileInput(
+            companies.Add(new AiCompanyProfileInput(
                 reader.GetString(0),
                 reader.GetString(1),
                 reader.GetString(2),
@@ -38,7 +38,7 @@ public sealed class CompanyProfileRepository(string connectionString)
         return companies;
     }
 
-    public async Task SaveAsync(AICompanyProfile profile, CancellationToken cancellationToken)
+    public async Task SaveAsync(AiCompanyProfile profile, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);

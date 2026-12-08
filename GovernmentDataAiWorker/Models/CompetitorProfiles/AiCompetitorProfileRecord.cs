@@ -1,6 +1,6 @@
 namespace GovernmentDataAiWorker.Models.CompetitorProfiles;
 
-public sealed record CompetitorProfileRecord(
+public sealed record AiCompetitorProfileRecord(
     string VendorName,
     string PrimaryNaicsJson,
     string TopAgenciesJson,

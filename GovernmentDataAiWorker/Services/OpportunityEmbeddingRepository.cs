@@ -7,7 +7,7 @@ namespace GovernmentDataAiWorker.Services;
 
 public sealed class OpportunityEmbeddingRepository(string connectionString)
 {
-    public async Task<IReadOnlyList<OpportunityRecord>> GetPendingAsync(
+    public async Task<IReadOnlyList<AiOpportunityRecord>> GetPendingAsync(
         Guid? afterOpportunityId,
         int batchSize,
         string embeddingVersion,
@@ -26,11 +26,11 @@ public sealed class OpportunityEmbeddingRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
         command.Parameters.Add(new SqlParameter("@EmbeddingVersion", SqlDbType.VarChar, 50) { Value = embeddingVersion });
 
-        var opportunities = new List<OpportunityRecord>(batchSize);
+        var opportunities = new List<AiOpportunityRecord>(batchSize);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            opportunities.Add(new OpportunityRecord(
+            opportunities.Add(new AiOpportunityRecord(
                 reader.GetGuid(0),
                 reader.IsDBNull(1) ? null : reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -43,7 +43,7 @@ public sealed class OpportunityEmbeddingRepository(string connectionString)
         return opportunities;
     }
 
-    public async Task SaveAsync(AIOpportunityEmbedding embedding, CancellationToken cancellationToken)
+    public async Task SaveAsync(AiOpportunityEmbedding embedding, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
