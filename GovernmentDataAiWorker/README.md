@@ -6,7 +6,7 @@ This separate worker enriches existing `dbo.Opportunities` rows and analyzes exi
 
 Provide settings through environment variables, .NET user secrets, or another secure configuration provider; do not put credentials in `appsettings.json`:
 
-- `ConnectionStrings__DefaultConnection` — SQL Server connection string.
+- `ConnectionStrings__DefaultConnection` — SQL Server connection string; the same key is used by `DataIngestionApi` and `GovernmentDataAssistant.Api`. No connection credentials are stored in the checked-in settings file.
 - `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root, such as `https://your-resource.openai.azure.com` (no deployment or API path).
 - `AzureOpenAI__ApiKey` — Azure OpenAI API key.
 - `AzureOpenAI__DeploymentName` — deployed chat model for opportunity profiles.

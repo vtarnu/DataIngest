@@ -1,0 +1,93 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace GovernmentDataAssistant.Api.Data;
+
+public sealed class AssistantDataRepository(string connectionString)
+{
+    public async Task<Guid?> GetCompanyIdAsync(string issuer, string subject, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_Assistant_GetUserCompany";
+        command.CommandTimeout = 30;
+        command.Parameters.Add(new SqlParameter("@Issuer", SqlDbType.NVarChar, 500) { Value = issuer });
+        command.Parameters.Add(new SqlParameter("@Subject", SqlDbType.NVarChar, 200) { Value = subject });
+
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is Guid companyId ? companyId : null;
+    }
+
+    public Task<string> GetCompanyProfileAsync(Guid companyId, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetCompanyProfile", cancellationToken,
+            command => command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId }));
+
+    public Task<string> SearchOpportunitiesAsync(
+        Guid companyId,
+        string? query,
+        string? recommendation,
+        int limit,
+        CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchOpportunities", cancellationToken, command =>
+        {
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@Query", SqlDbType.NVarChar, 400) { Value = (object?)query ?? DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@Recommendation", SqlDbType.NVarChar, 50) { Value = (object?)recommendation ?? DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+        });
+
+    public Task<string> GetOpportunityDetailsAsync(Guid companyId, Guid opportunityId, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetOpportunityDetails", cancellationToken, command =>
+        {
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@OpportunityId", SqlDbType.UniqueIdentifier) { Value = opportunityId });
+        });
+
+    public Task<string> GetAgencyRecommendationsAsync(Guid companyId, int limit, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetAgencyRecommendations", cancellationToken, command =>
+        {
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+        });
+
+    public Task<string> SearchCompetitorsAsync(Guid companyId, string? naicsCode, int limit, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchCompetitors", cancellationToken, command =>
+        {
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@NaicsCode", SqlDbType.NVarChar, 20) { Value = (object?)naicsCode ?? DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+        });
+
+    public Task<string> SearchRecompetesAsync(Guid companyId, string? naicsCode, int limit, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchRecompetes", cancellationToken, command =>
+        {
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@NaicsCode", SqlDbType.NVarChar, 20) { Value = (object?)naicsCode ?? DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+        });
+
+    private async Task<string> ExecuteJsonProcedureAsync(
+        string procedureName,
+        CancellationToken cancellationToken,
+        Action<SqlCommand> addParameters)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = procedureName;
+        command.CommandTimeout = 30;
+        addParameters(command);
+
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        if (result is null or DBNull)
+        {
+            throw new InvalidOperationException($"The assistant data procedure {procedureName} returned no JSON result.");
+        }
+
+        return Convert.ToString(result)
+            ?? throw new InvalidOperationException($"The assistant data procedure {procedureName} returned a non-text result.");
+    }
+}
