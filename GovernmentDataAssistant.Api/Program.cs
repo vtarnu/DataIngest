@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using GovernmentDataAssistant.Api.Assistant;
 using GovernmentDataAssistant.Api.Data;
+using GovernmentDataAssistant.Api.Identity;
 using GovernmentDataAssistant.Api.Options;
+using GovernmentDataAssistant.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
@@ -93,6 +95,10 @@ if (allowedOrigins.Length > 0)
 }
 
 builder.Services.AddSingleton(new AssistantDataRepository(connectionString));
+builder.Services.AddSingleton(new UserCompanyRepository(connectionString));
+builder.Services.AddSingleton(new SamEntityRepository(connectionString));
+builder.Services.AddSingleton<AuthenticatedUserService>();
+builder.Services.AddSingleton<SamEntityVerificationService>();
 builder.Services.AddScoped<AssistantAgent>();
 builder.Services.AddHttpClient<IAzureOpenAiToolClient, AzureOpenAiToolClient>(client =>
 {

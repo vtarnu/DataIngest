@@ -6,8 +6,8 @@ A separate authenticated API for asking questions about government opportunities
 
 1. A user signs up/signs in through Microsoft Entra External ID. The UI obtains an access token for this API and sends it as a bearer token.
 2. The API validates token signature, issuer, audience, lifetime, and the delegated `assistant.access` scope.
-3. The API maps the trusted token issuer/subject pair to one company through `AssistantUserCompanyAccess`. Users without an active mapping are denied.
-4. Azure OpenAI chooses among the API's fixed functions. The API validates every argument and runs only the corresponding stored procedure. Company scope always comes from the server-side identity mapping, never from the question or model arguments.
+3. The API provisions an application user from the trusted token issuer/subject pair. Company access is granted through active memberships in `CompanyProfileUsers`.
+4. Azure OpenAI chooses among the API's fixed functions. The API validates every argument and runs only the corresponding stored procedure. Company scope comes from the authenticated user's selected, authorized company profile—not from the question or model arguments.
 5. Azure OpenAI formulates an answer from those results. No conversation or tool history is saved between requests.
 
 ## Entra External ID setup
@@ -19,7 +19,7 @@ Create an External ID tenant and register:
 
 Configure the UI to use the External ID sign-up/sign-in user flow and request the API scope. Configure the API's authority as the tenant's HTTPS OpenID Connect authority, such as `https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0`, and its audience as the API application's client ID expected by the access token. Verify the actual `iss`, `aud`, and `scp` claims in a development access token before deployment; token issuance settings must match these API values. The API rejects tokens lacking the `assistant.access` delegated scope.
 
-A successful Entra sign-in is necessary but does not itself grant access to company data. After registration, an administrator must associate the user's exact `iss` and `sub` claims with an existing `AICompanyProfiles.CompanyId` in `dbo.AssistantUserCompanyAccess`. Insert that mapping through a controlled administrative process, not from a user-supplied company ID or self-editable profile field. Set `IsActive = 0` to revoke the mapping. The lookup also requires a corresponding company profile.
+On the user's first authenticated API request, the API creates or updates the application user using the trusted `iss` and `sub` claims and the available email claims. The identity provider remains responsible for passwords and sign-in. A user can create a company profile through `POST /api/company-profiles`; a SAM UEI is optional. When supplied, the API verifies it against SAM.gov before accepting the link. The creator receives the `Owner` membership. Company access is checked against active memberships; a SAM registration does not by itself prove that the user is authorized to represent that company, so production deployments should add an ownership-claim or administrative approval workflow before enabling unrestricted self-service SAM linking.
 
 ## Configuration
 
@@ -32,6 +32,7 @@ Supply settings through environment variables, user secrets, or a secret store; 
 - `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root.
 - `AzureOpenAI__ApiKey` — secret from a secure provider.
 - `AzureOpenAI__DeploymentName` — deployed chat model supporting tool/function calling.
+- `SAM_API_KEY` — SAM.gov API key from a secure configuration provider, required to verify UEIs.
 - `AzureOpenAI__MaxToolCalls` — optional total tool-call cap per request, 1-8 (default 5).
 - `Assistant__MaxQuestionCharacters` — maximum question size, 1-4000 (default 4000).
 - `Assistant__MaxRowsPerTool` — rows returned per query, 1-30 (default 20). Invalid values fail startup.
@@ -44,7 +45,10 @@ Azure OpenAI content filters are controlled by the Azure deployment's content-fi
 `POST /api/assistant/ask` requires a bearer token with the configured scope.
 
 ```json
-{ "question": "Which opportunities best match my company, and why?" }
+{
+  "companyProfileId": "<company-profile-guid>",
+  "question": "Which opportunities best match my company, and why?"
+}
 ```
 
 Response:
@@ -55,24 +59,36 @@ Response:
 
 Questions are limited to 4000 characters. The endpoint allows up to 20 requests per authenticated subject per minute. There is no conversation ID or server-side history yet; the UI may present its own turn context, but each API call is evaluated without stored prior turns.
 
+### User and company profiles
+
+All of these endpoints require the configured bearer-token scope:
+
+- `GET /api/users/me` — provision or retrieve the signed-in user and list their company profiles.
+- `GET /api/company-profiles` and `GET /api/company-profiles/{id}` — list or read profiles available through active memberships.
+- `POST /api/company-profiles` — create a profile; `samUei` may be omitted or null.
+- `PUT /api/company-profiles/{id}` — update a profile; include `samUei` explicitly, using null to unlink SAM.
+- `POST /api/company-profiles/verify-sam` — check a UEI against SAM.gov.
+
+The API ignores no client-provided registration flag because the request models do not expose one: `IsSAMRegistered` is derived from the stored SAM verification, and `SamVerificationCurrent` indicates whether that verification is less than 24 hours old. A profile can exist without a SAM link. It can be used for personalized assistant queries only after it has a corresponding `AICompanyProfiles` record (matched by UEI); until then the assistant reports that the profile is not ready for scored queries.
+
 ## Available tools and data
 
 The agent may call only these functions:
 
-- `search_opportunities` — opportunities, fit scores (`AIOpportunityScores`), and opportunity profiles (`AIOpportunityProfiles`), scoped to the user's mapped company.
-- `get_opportunity_details` — detail and score rationale for an opportunity only when that company has a score for it.
-- `get_company_profile` — the user's mapped `AICompanyProfiles` row.
-- `get_agency_recommendations` — the mapped company's `AIAgencyRecommendations`.
-- `search_competitors` — observed competitor profiles intersecting the company's preferred NAICS (`AICompetitorProfiles`).
-- `search_recompetes` — recompete estimates for matching company NAICS (`AIContractRecompetes` and contract awards).
+- `search_opportunities` — opportunities, fit scores (`AIOpportunityScores`), and opportunity profiles (`AIOpportunityProfiles`), scoped to the selected company's linked AI profile.
+- `get_opportunity_details` — detail and score rationale for an opportunity only when the linked AI profile has a score for it.
+- `get_company_profile` — the selected company's linked `AICompanyProfiles` row.
+- `get_agency_recommendations` — recommendations for the selected company's linked AI profile.
+- `search_competitors` — observed competitor profiles intersecting the linked AI profile's preferred NAICS (`AICompetitorProfiles`).
+- `search_recompetes` — recompete estimates for matching linked AI profile NAICS (`AIContractRecompetes` and contract awards).
 
 Every function is a fixed stored-procedure call with parameterized arguments, bounded row counts, and company scoping enforced in SQL. The API requires the model to make at least one approved data lookup before answering any non-filtered request. The model cannot submit SQL, choose a company ID, access arbitrary tables, or write data. `AIOpportunityEmbeddings` is not currently queried: the table holds vectors but there is no vector search index in this solution. Semantic retrieval should be added with an explicit vector-search component rather than comparing serialized vectors through ad-hoc SQL.
 
 ## Database deployment and permissions
 
-Build and publish the existing SQL project at `C:\Users\vtarn\source\repos\DataInjectionDB\DataInjection\DataInjection.sqlproj` before running the API. This change adds the `AssistantUserCompanyAccess` mapping table and the `usp_Assistant_*` read procedures. Deploy the dacpac through your normal database release process, then insert administrator-approved user/company mappings.
+Build and publish the SQL project at `C:\Users\vtarn\source\repos\DataInjectionDB\DataInjection\DataInjection.sqlproj` before running the API. It contains the application `Users`, `SamEntities`, `CompanyProfiles`, and `CompanyProfileUsers` tables plus the `usp_Assistant_*` procedures used for user provisioning, verified SAM links, membership-scoped profile CRUD, and AI-profile resolution. Deploy the dacpac through your normal database release process. Existing `AssistantUserCompanyAccess` objects remain for compatibility but are no longer used by this self-service flow.
 
-Use a dedicated SQL identity for the API. Grant `EXECUTE` only on the `usp_Assistant_*` procedures required by this API; do not grant writes or unrestricted table access. Grant database administrators a separate controlled path to manage user/company mappings. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for its database and Azure OpenAI credentials where supported.
+Use a dedicated SQL identity for the API. Grant `EXECUTE` only on the `usp_Assistant_*` procedures required by this API and the minimum table permissions needed by the existing assistant data access; do not grant unrestricted write access. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for database, SAM.gov, and Azure OpenAI credentials where supported.
 
 ## Local run
 

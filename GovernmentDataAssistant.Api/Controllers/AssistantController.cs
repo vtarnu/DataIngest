@@ -1,5 +1,6 @@
 using GovernmentDataAssistant.Api.Assistant;
 using GovernmentDataAssistant.Api.Data;
+using GovernmentDataAssistant.Api.Identity;
 using GovernmentDataAssistant.Api.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,6 +14,8 @@ namespace GovernmentDataAssistant.Api.Controllers;
 [EnableRateLimiting("assistant")]
 public sealed class AssistantController(
     AssistantDataRepository repository,
+    UserCompanyRepository userCompanyRepository,
+    AuthenticatedUserService authenticatedUserService,
     AssistantAgent agent,
     IConfiguration configuration) : ControllerBase
 {
@@ -36,17 +39,21 @@ public sealed class AssistantController(
             });
         }
 
-        var issuer = User.FindFirst("iss")?.Value;
-        var subject = User.FindFirst("sub")?.Value;
-        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(subject))
+        var userId = await authenticatedUserService.EnsureUserAsync(User, cancellationToken);
+        if (userId is null)
         {
             return Forbid();
         }
 
-        var companyId = await repository.GetCompanyIdAsync(issuer, subject, cancellationToken);
+        var companyId = await userCompanyRepository.GetAiCompanyProfileIdAsync(
+            userId.Value, request.CompanyProfileId, cancellationToken);
         if (companyId is null)
         {
-            return Forbid();
+            return Conflict(new ProblemDetails
+            {
+                Title = "Company profile is not ready for AI assistance",
+                Detail = "Select a company profile you can access that is linked to an AI company profile. A verified SAM UEI may be required before the existing AI data can be associated."
+            });
         }
 
         var answer = await agent.AnswerAsync(question, companyId.Value, cancellationToken);

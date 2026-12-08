@@ -1,0 +1,192 @@
+using System.Net;
+using System.Text.Json;
+using GovernmentDataAssistant.Api.Data;
+using GovernmentDataAssistant.Api.Models.Users;
+
+namespace GovernmentDataAssistant.Api.Services;
+
+public sealed class SamEntityVerificationService : IDisposable
+{
+    private const string EntityEndpoint = "https://api.sam.gov/entity-information/v3/entities";
+    private readonly HttpClient httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(15)
+    });
+    private readonly IConfiguration configuration;
+    private readonly SamEntityRepository repository;
+
+    public SamEntityVerificationService(IConfiguration configuration, SamEntityRepository repository)
+    {
+        this.configuration = configuration;
+        this.repository = repository;
+        httpClient.Timeout = TimeSpan.FromSeconds(30);
+    }
+
+    public async Task<SamEntityVerificationResponse> VerifyAsync(string uei, CancellationToken cancellationToken)
+    {
+        var normalizedUei = uei.Trim().ToUpperInvariant();
+        if (normalizedUei.Length != 12 || normalizedUei.Any(character => !char.IsAsciiLetterOrDigit(character)))
+        {
+            throw new ArgumentException("UEI must contain exactly 12 letters or digits.", nameof(uei));
+        }
+
+        var apiKey = configuration["SAM_API_KEY"];
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException("Configure SAM_API_KEY through a secure configuration provider to enable SAM entity verification.");
+        }
+
+        var requestUri = $"{EntityEndpoint}?ueiSAM={Uri.EscapeDataString(normalizedUei)}&samRegistered=Yes&registrationStatus=A&api_key={Uri.EscapeDataString(apiKey)}";
+        using var response = await httpClient.GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException(
+                $"SAM.gov entity verification returned HTTP {(int)response.StatusCode} ({response.StatusCode}).",
+                null,
+                response.StatusCode);
+        }
+
+        using var document = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+        var entity = FindEntity(document.RootElement, normalizedUei);
+        if (entity is null)
+        {
+            return new SamEntityVerificationResponse(false, null, normalizedUei, null, null, null, false, null);
+        }
+
+        var legalBusinessName = FindStringProperty(entity.Value, "legalBusinessName");
+        var registrationStatus = FindStringProperty(entity.Value, "registrationStatus")
+            ?? FindStringProperty(entity.Value, "samExtractCode");
+        var cageCode = FindStringProperty(entity.Value, "cageCode");
+        if (string.IsNullOrWhiteSpace(legalBusinessName) || string.IsNullOrWhiteSpace(registrationStatus))
+        {
+            throw new InvalidDataException("SAM.gov returned an entity without a legal business name or registration status; it was not stored as verified.");
+        }
+
+        var isActive = registrationStatus.Equals("A", StringComparison.OrdinalIgnoreCase)
+            || registrationStatus.Equals("Active", StringComparison.OrdinalIgnoreCase);
+        var verifiedUtc = DateTime.UtcNow;
+        var samEntityId = await repository.UpsertVerifiedEntityAsync(
+            normalizedUei,
+            legalBusinessName,
+            cageCode,
+            registrationStatus,
+            isActive,
+            verifiedUtc,
+            cancellationToken);
+
+        return new SamEntityVerificationResponse(
+            true,
+            samEntityId,
+            normalizedUei,
+            legalBusinessName,
+            cageCode,
+            registrationStatus,
+            isActive,
+            verifiedUtc);
+    }
+
+    public void Dispose() => httpClient.Dispose();
+
+    private static JsonElement? FindEntity(JsonElement element, string expectedUei)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetStringProperty(element, "ueiSAM", out var foundUei)
+                && string.Equals(foundUei, expectedUei, StringComparison.OrdinalIgnoreCase))
+            {
+                return element;
+            }
+
+            foreach (var property in element.EnumerateObject())
+            {
+                var match = FindEntity(property.Value, expectedUei);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var match = FindEntity(item, expectedUei);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindStringProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (property.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase)
+                    && TryGetScalarString(property.Value, out var value))
+                {
+                    return value;
+                }
+
+                var nested = FindStringProperty(property.Value, propertyName);
+                if (nested is not null)
+                {
+                    return nested;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var nested = FindStringProperty(item, propertyName);
+                if (nested is not null)
+                {
+                    return nested;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryGetStringProperty(JsonElement element, string name, out string value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                && TryGetScalarString(property.Value, out value))
+            {
+                return true;
+            }
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetScalarString(JsonElement element, out string value)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            value = element.GetString() ?? string.Empty;
+            return value.Length > 0;
+        }
+
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            value = element.GetRawText();
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
+    }
+}
