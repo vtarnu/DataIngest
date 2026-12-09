@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AccountInfo } from '@azure/msal-browser';
 import { AssistantApiService } from './assistant-api.service';
@@ -36,6 +36,7 @@ export class Dashboard implements OnInit {
   constructor(
     readonly auth: AuthService,
     private readonly api: AssistantApiService,
+    private readonly changeDetector: ChangeDetectorRef,
   ) {}
 
   get identityConfigured(): boolean {
@@ -61,6 +62,7 @@ export class Dashboard implements OnInit {
       this.errorMessage = this.describeError(error);
     } finally {
       this.isLoading = false;
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -70,6 +72,8 @@ export class Dashboard implements OnInit {
       await this.auth.signIn();
     } catch (error) {
       this.errorMessage = this.describeError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -79,6 +83,8 @@ export class Dashboard implements OnInit {
       await this.auth.signOut();
     } catch (error) {
       this.errorMessage = this.describeError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -87,6 +93,7 @@ export class Dashboard implements OnInit {
     this.message = '';
     this.errorMessage = '';
     await this.loadSubscription();
+    this.changeDetector.markForCheck();
   }
 
   async createProfile(): Promise<void> {
@@ -109,6 +116,7 @@ export class Dashboard implements OnInit {
       this.errorMessage = this.describeError(error);
     } finally {
       this.isSavingProfile = false;
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -132,6 +140,7 @@ export class Dashboard implements OnInit {
       this.errorMessage = this.describeError(error);
     } finally {
       this.isUpdatingSubscription = false;
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -150,6 +159,7 @@ export class Dashboard implements OnInit {
       this.errorMessage = this.describeError(error);
     } finally {
       this.isAsking = false;
+      this.changeDetector.markForCheck();
     }
   }
 
