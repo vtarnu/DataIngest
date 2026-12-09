@@ -2,5 +2,7 @@
   "apiBaseUrl": "https://localhost:58870",
   "identityClientId": "<spa-client-id>",
   "authority": "https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0",
-  "apiScope": "api://<api-app-client-id>/assistant.access"
+  "apiScope": "api://<api-app-client-id>/assistant.access",
+  "contactEmail": "",
+  "companyWebsite": ""
 }

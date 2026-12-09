@@ -19,4 +19,6 @@ The sign-in/sign-up button redirects to the configured Entra user flow. The UI o
 - Opt in or out of a daily AI-scored opportunity digest for each profile. The recipient is the user's verified identity-provider email.
 - Ask questions about a selected company after its AI company profile has been linked by the backend.
 
-Daily email sending also requires Azure Communication Services Email configured on the backend, a connected verified sender domain, and the API's managed identity assigned the Email Sender role. See the API README for backend configuration and SQL deployment.
+The public Nicera Software overview is shown on the app's sign-in page and workspace. Set `contactEmail` and `companyWebsite` in `public/app-config.json` to publish Nicera's real contact details; leave either empty to omit that link.
+
+Daily email sending also requires Azure Communication Services Email configured on the backend, a connected verified sender domain, and the API's managed identity assigned the least-privileged Email sending role. See the API README for backend configuration and SQL deployment.

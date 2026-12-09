@@ -1,0 +1,58 @@
+<section class="overview" aria-labelledby="about-title">
+  <div class="overview-inner">
+    <header class="overview-heading">
+      <p class="eyebrow">About {{ companyName }}</p>
+      <h2 id="about-title">Practical AI support for government contracting.</h2>
+      <p class="intro">{{ companyName }} is building {{ productName }} to help businesses explore government opportunities using their capabilities and available public-sector data.</p>
+    </header>
+
+    <nav class="overview-nav" aria-label="About this product">
+      <a href="#how-it-works">How it works</a>
+      <a href="#contact-nicera">Contact</a>
+    </nav>
+
+    <section class="overview-section" id="how-it-works" aria-labelledby="how-title">
+      <div class="section-title">
+        <p class="eyebrow">The approach</p>
+        <h3 id="how-title">From business profile to opportunity shortlist</h3>
+        <p>The current product brings together government-data ingestion, AI enrichment, and an assistant designed around the user's selected company profile.</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-number">01</span>
+          <h4>Describe your company</h4>
+          <p>Sign in, create a company profile, and add capabilities, NAICS codes, and an optional SAM.gov UEI. A linked SAM entity is verified by the service.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">02</span>
+          <h4>Enrich and score</h4>
+          <p>The data pipeline collects available government opportunity and award information. The AI worker enriches supported company and opportunity records and calculates fit scores from the data it has processed.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">03</span>
+          <h4>Explore and stay informed</h4>
+          <p>Ask questions about available matches and, if you opt in, receive a daily email with up to five current AI-scored opportunities for your company profile.</p>
+        </article>
+      </div>
+      <p class="product-note"><strong>Decision support, not a guarantee.</strong> Match quality depends on the source data and AI processing available at the time. Scores are informational; they do not predict awards or replace reviewing the solicitation.</p>
+    </section>
+
+    <section class="contact-section" id="contact-nicera" aria-labelledby="contact-title">
+      <div>
+        <p class="eyebrow">Get in touch</p>
+        <h3 id="contact-title">Contact {{ companyName }}</h3>
+        <p>Questions about the product or interested in learning more? Use the contact details configured for this application.</p>
+      </div>
+      <div class="contact-actions">
+        @if (config.contactEmail) {
+          <a class="contact-link" [href]="'mailto:' + config.contactEmail">{{ config.contactEmail }}</a>
+        } @else {
+          <p class="contact-placeholder">Contact email to be announced</p>
+        }
+        @if (config.companyWebsite) {
+          <a class="contact-link" [href]="config.companyWebsite" target="_blank" rel="noopener noreferrer">Nicera Software website ↗</a>
+        }
+      </div>
+    </section>
+  </div>
+</section>

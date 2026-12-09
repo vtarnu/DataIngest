@@ -24,19 +24,28 @@ function isRuntimeConfig(value: unknown): value is RuntimeConfig {
   }
 
   const config = value as Partial<RuntimeConfig>;
-  const { apiBaseUrl, identityClientId, authority, apiScope } = config;
+  const { apiBaseUrl, identityClientId, authority, apiScope, contactEmail, companyWebsite } = config;
   if ([apiBaseUrl, identityClientId, authority, apiScope]
     .some(field => typeof field !== 'string' || field.trim().length === 0)) {
     return false;
   }
 
-  if (typeof apiBaseUrl !== 'string' || typeof authority !== 'string') {
+  if (typeof apiBaseUrl !== 'string' || typeof authority !== 'string'
+    || (contactEmail !== undefined && typeof contactEmail !== 'string')
+    || (companyWebsite !== undefined && typeof companyWebsite !== 'string')) {
     return false;
   }
 
   try {
     const apiUrl = new URL(apiBaseUrl);
     const localHttpApi = apiUrl.protocol === 'http:' && apiUrl.hostname === 'localhost';
+    if (companyWebsite) {
+      const websiteUrl = new URL(companyWebsite);
+      if (websiteUrl.protocol !== 'https:') {
+        return false;
+      }
+    }
+
     return apiUrl.protocol === 'https:' || localHttpApi;
   } catch {
     return false;

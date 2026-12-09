@@ -1,9 +1,10 @@
 import { Component } from '@angular/core';
 import { Dashboard } from './dashboard';
+import { ProductOverview } from './product-overview';
 
 @Component({
-  imports: [Dashboard],
+  imports: [Dashboard, ProductOverview],
   selector: 'app-root',
-  template: '<app-dashboard />',
+  template: '<app-dashboard /><app-product-overview />',
 })
 export class App {}

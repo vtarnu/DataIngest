@@ -1,0 +1,170 @@
+:host {
+  display: block;
+}
+
+.overview {
+  background: #fff;
+  border-top: 1px solid #e0e8ef;
+  padding: clamp(2.5rem, 6vw, 5rem) clamp(1rem, 5vw, 5rem);
+}
+
+.overview-inner {
+  margin: 0 auto;
+  max-width: 1180px;
+}
+
+.overview-heading {
+  max-width: 760px;
+}
+
+.eyebrow {
+  color: #087c86;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  margin: 0 0 0.45rem;
+  text-transform: uppercase;
+}
+
+.overview-heading h2 {
+  color: #123b62;
+  font-size: clamp(2rem, 4vw, 3rem);
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  margin: 0 0 0.9rem;
+}
+
+.intro,
+.section-title > p:last-child {
+  color: #5e7489;
+  font-size: 1.03rem;
+  line-height: 1.7;
+  margin: 0;
+}
+
+.overview-nav {
+  border-bottom: 1px solid #e5edf2;
+  border-top: 1px solid #e5edf2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.4rem;
+  margin: 2rem 0 0;
+  padding: 1rem 0;
+}
+
+.overview-nav a,
+.contact-link {
+  color: #0b628d;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.overview-nav a:hover,
+.contact-link:hover {
+  text-decoration: underline;
+}
+
+.overview-section {
+  padding: clamp(2rem, 5vw, 3.75rem) 0;
+  scroll-margin-top: 1.5rem;
+}
+
+.section-title {
+  margin-bottom: 1.4rem;
+  max-width: 760px;
+}
+
+.section-title h3,
+.contact-section h3 {
+  color: #173e60;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 0.55rem;
+}
+
+.steps-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.step-card {
+  background: #f7fafb;
+  border: 1px solid #e3ebf0;
+  border-radius: 0.9rem;
+  padding: 1.25rem;
+}
+
+.step-number {
+  color: #0b7c82;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.step-card h4 {
+  color: #1b4362;
+  font-size: 1.05rem;
+  margin: 0.65rem 0 0.45rem;
+}
+
+.step-card p {
+  color: #5e7489;
+  line-height: 1.65;
+  margin: 0;
+}
+
+.product-note {
+  background: #edf6f6;
+  border-left: 4px solid #168187;
+  border-radius: 0 0.6rem 0.6rem 0;
+  color: #3d5d6e;
+  line-height: 1.65;
+  margin: 1.2rem 0 0;
+  padding: 0.9rem 1rem;
+}
+
+.contact-section {
+  align-items: center;
+  background: #f2f7f9;
+  border: 1px solid #e2ebf0;
+  border-radius: 1rem;
+  display: flex;
+  gap: 2rem;
+  justify-content: space-between;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  scroll-margin-top: 1.5rem;
+}
+
+.contact-section h3 {
+  margin-bottom: 0.4rem;
+}
+
+.contact-section p:not(.eyebrow) {
+  color: #5e7489;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.contact-actions {
+  display: grid;
+  gap: 0.5rem;
+  min-width: max-content;
+}
+
+.contact-placeholder {
+  color: #718597;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 650px) {
+  .steps-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .contact-section {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 1rem;
+  }
+}

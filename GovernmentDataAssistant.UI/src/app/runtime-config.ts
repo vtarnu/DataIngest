@@ -3,6 +3,8 @@ export interface RuntimeConfig {
   identityClientId: string;
   authority: string;
   apiScope: string;
+  contactEmail?: string;
+  companyWebsite?: string;
 }
 
 declare global {
