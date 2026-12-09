@@ -17,6 +17,10 @@ For local development, set secrets from this project directory with `dotnet user
 
 Polling interval and batch size are configured in `appsettings.json` under `GovernmentDataAiWorker`. Defaults are 60 seconds and 25 records per batch.
 
+## Hosting
+
+The worker is an ASP.NET Core app that keeps its processors running as hosted background services and exposes `GET /health` for App Service health monitoring. Deploy it as a separate Azure App Service Web App, configure the Health check path as `/health`, and enable Always On so the polling services continue running. Store the database connection string and Azure OpenAI settings in App Service application settings (or a linked Key Vault), using the configuration keys above. Run a single App Service instance until multi-instance claim/lease coordination is introduced; do not enable autoscaling to multiple instances.
+
 ## Opportunity profiles
 
 The profile processor uses Azure OpenAI Structured Outputs and upserts into `dbo.AIOpportunityProfiles`. It retries failed rows on later sweeps and avoids persisting a profile if the source opportunity changed during generation.

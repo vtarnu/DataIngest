@@ -1,7 +1,7 @@
 using GovernmentDataAiWorker;
 using GovernmentDataAiWorker.Services;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
 {
@@ -43,6 +43,7 @@ builder.Services.AddOptions<WorkerOptions>()
     .Bind(builder.Configuration.GetSection("GovernmentDataAiWorker"))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+builder.Services.AddHealthChecks();
 builder.Services.AddHostedService<OpportunityProfileWorker>();
 builder.Services.AddHostedService<OpportunityEmbeddingWorker>();
 builder.Services.AddHostedService<ContractRecompeteWorker>();
@@ -51,5 +52,6 @@ builder.Services.AddHostedService<AgencyRecommendationWorker>();
 builder.Services.AddHostedService<CompanyProfileWorker>();
 builder.Services.AddHostedService<OpportunityScoreWorker>();
 
-var host = builder.Build();
-host.Run();
+var app = builder.Build();
+app.MapHealthChecks("/health");
+app.Run();
