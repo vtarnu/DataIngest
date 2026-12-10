@@ -45,6 +45,7 @@ export class AuthService {
 
     await this.client.loginRedirect({
       scopes: [window.governmentDataAssistantConfig.apiScope],
+      prompt: 'create',
     });
   }
 
