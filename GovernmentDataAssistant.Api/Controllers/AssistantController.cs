@@ -13,8 +13,8 @@ namespace GovernmentDataAssistant.Api.Controllers;
 [Authorize(Policy = "AssistantAccess")]
 [EnableRateLimiting("assistant")]
 public sealed class AssistantController(
-    AssistantDataRepository repository,
     UserCompanyRepository userCompanyRepository,
+    AdminCompanyRepository adminCompanyRepository,
     AuthenticatedUserService authenticatedUserService,
     AssistantAgent agent,
     IConfiguration configuration) : ControllerBase
@@ -39,24 +39,50 @@ public sealed class AssistantController(
             });
         }
 
-        var userId = await authenticatedUserService.EnsureUserAsync(User, cancellationToken);
-        if (userId is null)
+        var adminRoleClaim = configuration["Authentication:AdminRoleClaim"] ?? "roles";
+        var adminRoleName = configuration["Authentication:AdminRoleName"] ?? "admin";
+        var isAdmin = RoleAuthorization.HasRole(User, adminRoleClaim, adminRoleName);
+        if (request.CompanyProfileId == Guid.Empty || request.AdminCompanyId == Guid.Empty
+            || (request.CompanyProfileId is not null && request.AdminCompanyId is not null))
         {
-            return Forbid();
+            return BadRequest(new ProblemDetails { Title = "Select one valid company context or ask a general question." });
         }
 
-        var companyId = await userCompanyRepository.GetAiCompanyProfileIdAsync(
-            userId.Value, request.CompanyProfileId, cancellationToken);
-        if (companyId is null)
+        Guid? companyId = null;
+        if (request.AdminCompanyId is { } adminCompanyId)
         {
-            return Conflict(new ProblemDetails
+            if (!isAdmin)
             {
-                Title = "Company profile is not ready for AI assistance",
-                Detail = "Select a company profile you can access that is linked to an AI company profile. A verified SAM UEI may be required before the existing AI data can be associated."
-            });
+                return Forbid();
+            }
+
+            companyId = await adminCompanyRepository.GetCompanyIdAsync(adminCompanyId, cancellationToken);
+            if (companyId is null)
+            {
+                return NotFound(new ProblemDetails { Title = "AI company profile not found" });
+            }
+        }
+        else if (request.CompanyProfileId is { } companyProfileId)
+        {
+            var userId = await authenticatedUserService.EnsureUserAsync(User, cancellationToken);
+            if (userId is null)
+            {
+                return Forbid();
+            }
+
+            companyId = await userCompanyRepository.GetAiCompanyProfileIdAsync(
+                userId.Value, companyProfileId, cancellationToken);
+            if (companyId is null)
+            {
+                return Conflict(new ProblemDetails
+                {
+                    Title = "Company profile is not ready for AI assistance",
+                    Detail = "Select a company profile you can access that is linked to an AI company profile. A verified SAM UEI may be required before the existing AI data can be associated."
+                });
+            }
         }
 
-        var answer = await agent.AnswerAsync(question, companyId.Value, cancellationToken);
+        var answer = await agent.AnswerAsync(question, companyId, isAdmin, cancellationToken);
         return Ok(new AskResponse(answer));
     }
 }

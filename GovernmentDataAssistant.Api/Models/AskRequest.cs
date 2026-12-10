@@ -8,6 +8,7 @@ public sealed class AskRequest
     [StringLength(4000, MinimumLength = 1)]
     public string Question { get; init; } = string.Empty;
 
-    [Required]
-    public Guid CompanyProfileId { get; init; }
+    public Guid? CompanyProfileId { get; init; }
+
+    public Guid? AdminCompanyId { get; init; }
 }

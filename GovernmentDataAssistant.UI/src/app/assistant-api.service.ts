@@ -2,6 +2,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
+  AdminCompanySummary,
   AssistantAnswer,
   CompanyProfile,
   CreateCompanyProfileRequest,
@@ -22,6 +23,14 @@ export class AssistantApiService {
 
   async getCurrentUser(): Promise<UserSummary> {
     return firstValueFrom(this.http.get<UserSummary>(this.url('/api/users/me'), await this.options()));
+  }
+
+  async getAdminCompanies(searchText?: string): Promise<AdminCompanySummary[]> {
+    const query = searchText ? `?query=${encodeURIComponent(searchText)}` : '';
+    return firstValueFrom(this.http.get<AdminCompanySummary[]>(
+      this.url(`/api/admin/companies${query}`),
+      await this.options(),
+    ));
   }
 
   async createCompanyProfile(request: CreateCompanyProfileRequest): Promise<CompanyProfile> {
@@ -47,10 +56,14 @@ export class AssistantApiService {
     ));
   }
 
-  async ask(companyProfileId: string, question: string): Promise<AssistantAnswer> {
+  async ask(
+    question: string,
+    companyProfileId?: string,
+    adminCompanyId?: string,
+  ): Promise<AssistantAnswer> {
     return firstValueFrom(this.http.post<AssistantAnswer>(
       this.url('/api/assistant/ask'),
-      { companyProfileId, question },
+      { question, companyProfileId, adminCompanyId },
       await this.options(),
     ));
   }

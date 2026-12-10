@@ -5,19 +5,20 @@ Angular and TypeScript single-page application for Entra External ID sign-in, us
 ## Run locally
 
 1. Install Node.js 24.15 or later from an Angular-supported LTS release line, plus npm.
-2. Edit `public/app-config.json` with the Entra SPA application client ID, the same HTTPS authority configured in `GovernmentDataAssistant.Api`, the delegated `assistant.access` scope, and the API URL. These are public client settings, not secrets.
-3. In the Entra External ID app registration, add `http://localhost:4200` as a SPA redirect URI and allow it to request the API's delegated `assistant.access` scope. Configure the sign-up/sign-in user flow as the app's authority, and ensure the API access token includes the user's email and an `email_verified=true` claim for digest subscription.
-4. Configure the API's `Assistant__AllowedOrigins__0` as `http://localhost:4200` and start the API. Its local HTTPS URL defaults to `https://localhost:58870`.
+2. Edit `public/app-config.json` with the Entra External ID SPA client ID, HTTPS authority, API delegated scope, and API URL. These are public client settings, not secrets.
+3. In the External Configuration Tenant, configure a sign-up/sign-in user flow, add `http://localhost:4200` as the SPA redirect URI, and grant the SPA the API's `assistant.access` delegated permission. Configure the API token to include email and email verification claims if daily digests are needed.
+4. Configure the API's `Assistant__AllowedOrigins__0` as `http://localhost:4200` and its Entra authority and API audience to match the tenant and API registration. Start the API at `https://localhost:58870`.
 5. From this directory run `npm install`, then `npm start`; open `http://localhost:4200`.
 
-The sign-in/sign-up button redirects to the configured Entra user flow. The UI obtains the API access token with MSAL Browser and sends it only in the `Authorization: Bearer` header. The API creates the application user from the trusted token claims; the company-profile creation request never accepts a user ID.
+The sign-in and sign-up buttons redirect to the configured Entra External ID user flow. The UI obtains an API access token with MSAL Browser and sends it only in the `Authorization: Bearer` header. The API creates the application user from trusted token claims; company-profile requests never accept a user ID. Administrator access is determined and enforced by the API from the signed `roles` access-token claim; configure and assign the administrator app role in the API app registration.
 
 ## Features
 
 - Create company profiles tied to the signed-in user; SAM UEI is optional and is verified by the API when supplied.
 - View company profile details and choose among profiles the user can access.
 - Opt in or out of a daily AI-scored opportunity digest for each profile. The recipient is the user's verified identity-provider email.
-- Ask questions about a selected company after its AI company profile has been linked by the backend.
+- Ask general government-contracting questions without a company profile, and company-specific questions after a matching AI profile is linked.
+- Entra administrator-role users can select an ingested AI company profile; regular users remain scoped to their active company memberships.
 
 The public Nicera Software overview is shown on the app's sign-in page and workspace. Set `contactEmail` and `companyWebsite` in `public/app-config.json` to publish Nicera's real contact details; leave either empty to omit that link.
 

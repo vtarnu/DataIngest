@@ -25,6 +25,13 @@ export interface UserSummary {
   emailVerified: boolean;
   createdAt: string;
   companyProfiles: CompanyProfile[];
+  isAdmin: boolean;
+}
+
+export interface AdminCompanySummary {
+  id: string;
+  uei: string | null;
+  companyName: string | null;
 }
 
 export interface CreateCompanyProfileRequest {

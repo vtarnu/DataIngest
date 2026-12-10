@@ -39,6 +39,11 @@ function isRuntimeConfig(value: unknown): value is RuntimeConfig {
   try {
     const apiUrl = new URL(apiBaseUrl);
     const localHttpApi = apiUrl.protocol === 'http:' && apiUrl.hostname === 'localhost';
+    const authorityUrl = new URL(authority);
+    if (authorityUrl.protocol !== 'https:') {
+      return false;
+    }
+
     if (companyWebsite) {
       const websiteUrl = new URL(companyWebsite);
       if (websiteUrl.protocol !== 'https:') {

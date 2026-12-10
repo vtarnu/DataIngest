@@ -4,13 +4,17 @@ namespace GovernmentDataAssistant.Api.Assistant;
 
 public sealed class AssistantAgent(IAzureOpenAiToolClient toolClient, AssistantDataRepository dataRepository)
 {
-    public Task<string> AnswerAsync(string question, Guid companyId, CancellationToken cancellationToken)
+    public Task<string> AnswerAsync(
+        string question,
+        Guid? companyId,
+        bool isAdmin,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(question))
         {
             throw new ArgumentException("A question is required.", nameof(question));
         }
 
-        return toolClient.CompleteAsync(question, companyId, dataRepository, cancellationToken);
+        return toolClient.CompleteAsync(question, companyId, isAdmin, dataRepository, cancellationToken);
     }
 }

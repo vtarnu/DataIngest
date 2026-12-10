@@ -11,7 +11,8 @@ namespace GovernmentDataAssistant.Api.Controllers;
 [Authorize(Policy = "AssistantAccess")]
 public sealed class CurrentUserController(
     AuthenticatedUserService authenticatedUserService,
-    UserCompanyRepository repository) : ControllerBase
+    UserCompanyRepository repository,
+    IConfiguration configuration) : ControllerBase
 {
     [HttpGet("me")]
     [ProducesResponseType<UserSummaryResponse>(StatusCodes.Status200OK)]
@@ -31,6 +32,10 @@ public sealed class CurrentUserController(
             identity.Email,
             identity.EmailVerified,
             await repository.GetUserCreatedAtAsync(userId.Value, cancellationToken),
-            companyProfiles));
+            companyProfiles,
+            RoleAuthorization.HasRole(
+                User,
+                configuration["Authentication:AdminRoleClaim"] ?? "roles",
+                configuration["Authentication:AdminRoleName"] ?? "admin")));
     }
 }

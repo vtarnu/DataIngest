@@ -4,30 +4,32 @@ A separate authenticated API for asking questions about government opportunities
 
 ## Request flow
 
-1. A user signs up/signs in through Microsoft Entra External ID. The UI obtains an access token for this API and sends it as a bearer token.
-2. The API validates token signature, issuer, audience, lifetime, and the delegated `assistant.access` scope.
-3. The API provisions an application user from the trusted token issuer/subject pair. Company access is granted through active memberships in `CompanyProfileUsers`.
-4. Azure OpenAI chooses among the API's fixed functions. The API validates every argument and runs only the corresponding stored procedure. Company scope comes from the authenticated user's selected, authorized company profile—not from the question or model arguments.
-5. Azure OpenAI formulates an answer from those results. No conversation or tool history is saved between requests.
+1. A user signs up/signs in through the configured Microsoft Entra External ID user flow. The Angular UI obtains an access token for the API and sends it as a bearer token.
+2. The API validates the token signature, issuer, audience, lifetime, and the `assistant.access` delegated scope.
+3. On the first authenticated API request, the API provisions an application user from the trusted token issuer/subject pair. Company access is granted through active memberships in `CompanyProfileUsers`.
+4. Regular users can ask general government-contracting questions without a company profile. Company-specific data tools are available only for company profiles to which the user has an active membership.
+5. An administrator app role, emitted in the signed `roles` access-token claim, enables the protected administrator company list and selection of any ingested AI company profile. Admin queries remain limited to the selected company's supported stored-procedure data; they do not enable arbitrary database access.
 
-## Entra External ID setup
+## Microsoft Entra External ID setup
 
-Create an External ID tenant and register:
+1. In the External Configuration Tenant, create an app registration for the Angular SPA. Add the local and production UI origins as **Single-page application** redirect URIs.
+2. Create or use an app registration for the API. Under **Expose an API**, set its Application ID URI and add a delegated `assistant.access` scope. Grant the SPA this delegated permission and grant admin consent as appropriate.
+3. Configure `public/app-config.json` with the SPA's client ID, the tenant authority (`https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0`), and the API scope (`api://<api-app-id>/assistant.access`). Configure the API's `Authentication:Authority` to the same authority and `Authentication:Audience` to the audience actually emitted in access tokens. Before deployment, inspect a token and confirm `iss`, `aud`, and `scp` match these settings.
+4. To grant administrator access, define an app role on the API registration with value `admin`, allow the appropriate user/group member type, and assign it only to trusted administrator accounts through the corresponding enterprise application. The resulting signed API access token must contain `"roles": ["admin"]`. Configure `Authentication:AdminRoleClaim` as `roles` and `Authentication:AdminRoleName` as `admin`. The UI's admin flag is for display only; authorization is enforced by the API. Never accept a client-supplied role.
 
-- A single-page or web client application for the UI, with the appropriate redirect URIs.
-- An API application that exposes a delegated scope named `assistant.access` (for example, `api://<api-app-client-id>/assistant.access`). Authorize the UI application for that scope.
-
-Configure the UI to use the External ID sign-up/sign-in user flow and request the API scope. Configure the API's authority as the tenant's HTTPS OpenID Connect authority, such as `https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0`, and its audience as the API application's client ID expected by the access token. Verify the actual `iss`, `aud`, and `scp` claims in a development access token before deployment; token issuance settings must match these API values. The API rejects tokens lacking the `assistant.access` delegated scope.
-
-On the user's first authenticated API request, the API creates or updates the application user using the trusted `iss` and `sub` claims and available email claims. Configure Entra External ID to include the user's email and an `email_verified=true` claim in the API access token if users should be able to subscribe to email digests. The identity provider remains responsible for passwords and sign-in. A user can create a company profile through `POST /api/company-profiles`; a SAM UEI is optional. When supplied, the API verifies it against SAM.gov before accepting the link. The creator receives the `Owner` membership. Company access is checked against active memberships; a SAM registration does not by itself prove that the user is authorized to represent that company, so production deployments should add an ownership-claim or administrative approval workflow before enabling unrestricted self-service SAM linking.
+The API provisions users from the trusted token `sub` and `iss` pair and reads available `email`, `emails`, `preferred_username`, and `email_verified` claims. Configure the External ID user flow/token claims to emit a verified email when daily digest subscription is needed. A user can create a company profile through `POST /api/company-profiles`; SAM UEI is optional and verified when supplied. The creator receives the `Owner` membership. Company access for regular users is always checked against active memberships.
 
 ## Configuration
 
 Supply settings through environment variables, user secrets, or a secret store; do not put credentials in the checked-in settings file:
 
-- `Authentication__Authority` — HTTPS External ID authority.
-- `Authentication__Audience` — API application/client ID expected in access-token `aud`.
-- `Authentication__RequiredScope` — delegated scope; defaults to `assistant.access`.
+- `Authentication__Authority` — External ID tenant authority, for example `https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0`.
+- `Authentication__Audience` — exact API access-token audience (`aud`); verify it in a token issued for the API.
+- `Authentication__RequiredScope` — required delegated API scope, emitted in the `scp` claim (default `assistant.access`).
+- `Authentication__AdminRoleClaim` — signed access-token claim containing the API app role (default `roles`).
+- `Authentication__AdminRoleName` — administrator app-role value (default `admin`).
+
+For local development, configure `Authentication:Authority` and `Authentication:Audience` using .NET User Secrets or environment variables. The API intentionally fails startup if either value is missing. Keep `AzureOpenAI:ApiKey` blank in tracked settings and provide its rotated value through a secure configuration provider.
 - `ConnectionStrings__DefaultConnection` — connection to the database containing government and AI tables. The ingestion API and AI worker use this same key.
 - `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root.
 - `AzureOpenAI__ApiKey` — secret from a secure provider.
@@ -45,7 +47,7 @@ Azure OpenAI content filters are controlled by the Azure deployment's content-fi
 
 ## API
 
-`POST /api/assistant/ask` requires a bearer token with the configured scope.
+`POST /api/assistant/ask` requires a bearer token with the configured API permission. A request without a company ID gets a general procurement answer with no database tools. A regular user's company ID is resolved through active database membership; an admin can instead select an existing ingested AI company profile using `adminCompanyId`. The API checks the signed admin role claim and verifies the selected company exists before enabling company-data tools.
 
 ```json
 {
@@ -89,11 +91,12 @@ The agent may call only these functions:
 - `search_competitors` — observed competitor profiles intersecting the linked AI profile's preferred NAICS (`AICompetitorProfiles`).
 - `search_recompetes` — recompete estimates for matching linked AI profile NAICS (`AIContractRecompetes` and contract awards).
 
-Every function is a fixed stored-procedure call with parameterized arguments, bounded row counts, and company scoping enforced in SQL. The API requires the model to make at least one approved data lookup before answering any non-filtered request. The model cannot submit SQL, choose a company ID, access arbitrary tables, or write data. `AIOpportunityEmbeddings` is not currently queried: the table holds vectors but there is no vector search index in this solution. Semantic retrieval should be added with an explicit vector-search component rather than comparing serialized vectors through ad-hoc SQL.
+Every company-data function is a fixed stored-procedure call with parameterized arguments and bounded row counts. The API resolves the selected company from an active membership for regular users or verifies the selected AI company exists for an Entra administrator with the required app role. The model cannot submit SQL, choose a company ID, access arbitrary tables, or write data. General questions run without database tools and must not be presented as current or company-specific research.
+`AIOpportunityEmbeddings` is not currently queried: the table holds vectors but there is no vector search index in this solution. Semantic retrieval should be added with an explicit vector-search component rather than comparing serialized vectors through ad-hoc SQL.
 
 ## Database deployment and permissions
 
-Build and publish the SQL project at `C:\Users\vtarn\source\repos\DataInjectionDB\DataInjection\DataInjection.sqlproj` before running the API. It contains the application `Users`, `SamEntities`, `CompanyProfiles`, `CompanyProfileUsers`, and `AiEmailSubscriptions` tables plus the `usp_Assistant_*` procedures used for user provisioning, verified SAM links, membership-scoped profile CRUD, AI-profile resolution, and email delivery. Deploy the dacpac through your normal database release process. Existing `AssistantUserCompanyAccess` objects remain for compatibility but are no longer used by this self-service flow.
+Build and publish the SQL project at `C:\Users\vtarn\source\repos\DataInjectionDB\DataInjection\DataInjection.sqlproj` before running the API. It contains the application `Users`, `SamEntities`, `CompanyProfiles`, `CompanyProfileUsers`, and `AiEmailSubscriptions` tables plus the `usp_Assistant_*` procedures used for user provisioning, verified SAM links, membership-scoped profile CRUD, AI-profile resolution, email delivery, and the admin-only bounded AI-company catalog. The two admin catalog procedures are maintained in that separate SQL project and must be deployed before enabling administrator access. Deploy the dacpac through your normal database release process. Existing `AssistantUserCompanyAccess` objects remain for compatibility but are no longer used by this self-service flow.
 
 Use a dedicated SQL identity for the API. Grant `EXECUTE` only on the `usp_Assistant_*` procedures required by this API and the minimum table permissions needed by the existing assistant data access; do not grant unrestricted write access. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for database, SAM.gov, and Azure OpenAI credentials where supported.
 

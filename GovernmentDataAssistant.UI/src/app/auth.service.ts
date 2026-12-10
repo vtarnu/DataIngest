@@ -37,6 +37,17 @@ export class AuthService {
     });
   }
 
+  async signUp(): Promise<void> {
+    await this.initialize();
+    if (!this.client) {
+      throw new Error('Set the SPA client ID, Entra authority, and API scope in public/app-config.json first.');
+    }
+
+    await this.client.loginRedirect({
+      scopes: [window.governmentDataAssistantConfig.apiScope],
+    });
+  }
+
   async signOut(): Promise<void> {
     await this.initialize();
     if (this.client && this.account) {

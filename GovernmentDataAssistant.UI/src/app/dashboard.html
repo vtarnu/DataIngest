@@ -20,11 +20,16 @@
       <h1>Find opportunities that fit your business.</h1>
       <p class="welcome-copy">Sign in to manage your company profile, get daily AI opportunity emails, and ask questions about your matches.</p>
       @if (!identityConfigured) {
-        <p class="notice notice-warning" role="status">Configure the Entra External ID SPA settings in <code>public/app-config.json</code> to enable sign-in.</p>
+        <p class="notice notice-warning" role="status">Configure the Entra External ID SPA settings in <code>public/app-config.json</code> to enable sign-in and sign-up.</p>
       }
-      <button class="button button-primary button-large" type="button" [disabled]="!identityConfigured" (click)="signIn()">
-        Sign in / Sign up
-      </button>
+      <div class="welcome-actions">
+        <button class="button button-primary button-large" type="button" [disabled]="!identityConfigured" (click)="signIn()">
+          Sign in
+        </button>
+        <button class="button button-quiet button-large" type="button" [disabled]="!identityConfigured" (click)="signUp()">
+          Sign up
+        </button>
+      </div>
       <p class="small-copy">Your organization’s sign-up and sign-in policy is managed by Microsoft Entra External ID.</p>
     </section>
   } @else {
@@ -43,7 +48,7 @@
       <p class="notice notice-error" role="alert">{{ errorMessage }}</p>
     }
 
-    <div class="workspace-grid">
+    <div class="workspace-grid" [class.workspace-grid--single]="!selectedProfile?.aiCompanyProfileId">
       <section class="panel profile-panel">
         <div class="panel-heading">
           <div>
@@ -156,15 +161,53 @@
         </details>
       </section>
 
-      <section class="panel assistant-panel">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Opportunity assistant</p>
-            <h2>Ask about your matches</h2>
+      @if (user?.isAdmin) {
+        <section class="panel assistant-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Administrator workspace</p>
+              <h2>Ask about any AI company profile</h2>
+            </div>
+            <span class="ai-indicator" aria-label="AI powered">AI</span>
           </div>
-          <span class="ai-indicator" aria-label="AI powered">AI</span>
-        </div>
-        @if (selectedProfile?.aiCompanyProfileId) {
+          <form class="admin-company-search" #companySearchForm="ngForm" (ngSubmit)="searchAdminCompanies()">
+            <label for="admin-company-search">Find a company</label>
+            <input id="admin-company-search" name="adminCompanySearch" [(ngModel)]="adminCompanySearch" maxlength="100" placeholder="Search by company name or UEI">
+            <button class="button button-quiet" type="submit">Search</button>
+          </form>
+          @if (adminCompanies.length > 0) {
+            <label class="profile-picker admin-company-picker">
+              <span>Select company</span>
+              <select [(ngModel)]="selectedAdminCompanyId" name="adminCompany">
+                @for (company of adminCompanies; track company.id) {
+                  <option [value]="company.id">{{ company.companyName || company.uei || company.id }}</option>
+                }
+              </select>
+            </label>
+            <p>Administrator access lets you query the selected company's available AI procurement data.</p>
+            <form #adminQuestionForm="ngForm" (ngSubmit)="askAssistant()">
+              <label for="admin-assistant-question">Your question</label>
+              <textarea id="admin-assistant-question" name="question" [(ngModel)]="question" required maxlength="4000" rows="5" placeholder="Summarize this company's scored opportunities and agency recommendations."></textarea>
+              <button class="button button-primary" type="submit" [disabled]="adminQuestionForm.invalid || !selectedAdminCompanyId || isAsking">
+                @if (isAsking) { Thinking… } @else { Ask assistant }
+              </button>
+            </form>
+          } @else {
+            <p>No AI company profiles are currently available.</p>
+          }
+          @if (answer) {
+            <div class="answer-box" aria-live="polite"><h3>Answer</h3><p>{{ answer }}</p></div>
+          }
+        </section>
+      } @else if (selectedProfile?.aiCompanyProfileId) {
+        <section class="panel assistant-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Opportunity assistant</p>
+              <h2>Ask about your matches</h2>
+            </div>
+            <span class="ai-indicator" aria-label="AI powered">AI</span>
+          </div>
           <p>Ask a question about opportunities scored for {{ selectedProfile?.companyName }}.</p>
           <form #questionForm="ngForm" (ngSubmit)="askAssistant()">
             <label for="assistant-question">Your question</label>
@@ -174,18 +217,35 @@
             </button>
           </form>
           @if (answer) {
-            <div class="answer-box" aria-live="polite">
-              <h3>Answer</h3>
-              <p>{{ answer }}</p>
-            </div>
+            <div class="answer-box" aria-live="polite"><h3>Answer</h3><p>{{ answer }}</p></div>
           }
-        } @else {
-          <div class="empty-state">
-            <h3>AI matching data is not linked yet</h3>
-            <p>The assistant becomes available when an AI company profile exists for this company's verified UEI. Creating a company profile does not guarantee that AI-worker data is already available.</p>
+        </section>
+      } @else {
+        <section class="panel assistant-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">General procurement assistant</p>
+              <h2>Ask a general question</h2>
+            </div>
+            <span class="ai-indicator" aria-label="AI powered">AI</span>
           </div>
-        }
-      </section>
+          @if (selectedProfile) {
+            <p>Your company profile is saved, but linked company AI data is not available yet. You can ask general government-contracting questions while matching data is prepared.</p>
+          } @else {
+            <p>Ask general questions about government contracting. Create a company profile later to explore company-specific matches.</p>
+          }
+          <form #generalQuestionForm="ngForm" (ngSubmit)="askAssistant()">
+            <label for="general-assistant-question">Your question</label>
+            <textarea id="general-assistant-question" name="question" [(ngModel)]="question" required maxlength="4000" rows="5" placeholder="How does the federal contracting process work?"></textarea>
+            <button class="button button-primary" type="submit" [disabled]="generalQuestionForm.invalid || isAsking">
+              @if (isAsking) { Thinking… } @else { Ask assistant }
+            </button>
+          </form>
+          @if (answer) {
+            <div class="answer-box" aria-live="polite"><h3>Answer</h3><p>{{ answer }}</p></div>
+          }
+        </section>
+      }
     </div>
   }
 </main>

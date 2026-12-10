@@ -5,4 +5,5 @@ public sealed record UserSummaryResponse(
     string? Email,
     bool EmailVerified,
     DateTime CreatedAt,
-    IReadOnlyList<CompanyProfileResponse> CompanyProfiles);
+    IReadOnlyList<CompanyProfileResponse> CompanyProfiles,
+    bool IsAdmin);

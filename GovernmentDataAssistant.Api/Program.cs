@@ -23,17 +23,19 @@ var authentication = builder.Configuration.GetSection("Authentication").Get<Auth
 if (!Uri.TryCreate(authentication.Authority, UriKind.Absolute, out var authorityUri)
     || authorityUri.Scheme != Uri.UriSchemeHttps)
 {
-    throw new InvalidOperationException("Configure Authentication:Authority as the HTTPS OpenID Connect authority for your Entra External ID tenant.");
+    throw new InvalidOperationException("Configure Authentication:Authority as the HTTPS authority of your hosted identity provider.");
 }
 
 if (string.IsNullOrWhiteSpace(authentication.Audience))
 {
-    throw new InvalidOperationException("Configure Authentication:Audience with the registered API application/client ID.");
+    throw new InvalidOperationException("Configure Authentication:Audience with the API application's expected access-token audience.");
 }
 
-if (string.IsNullOrWhiteSpace(authentication.RequiredScope))
+if (string.IsNullOrWhiteSpace(authentication.RequiredScope)
+    || string.IsNullOrWhiteSpace(authentication.AdminRoleClaim)
+    || string.IsNullOrWhiteSpace(authentication.AdminRoleName))
 {
-    throw new InvalidOperationException("Configure Authentication:RequiredScope with the delegated API scope required for assistant access.");
+    throw new InvalidOperationException("Configure Authentication:RequiredScope with the API permission, AdminRoleClaim, and AdminRoleName.");
 }
 
 var maxQuestionCharacters = builder.Configuration.GetValue("Assistant:MaxQuestionCharacters", 4000);
@@ -95,11 +97,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.FromMinutes(2)
         };
     });
-builder.Services.AddAuthorization(options => options.AddPolicy("AssistantAccess", policy =>
-    policy.RequireAuthenticatedUser().RequireAssertion(context =>
-        context.User.FindFirst("scp")?.Value
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Contains(authentication.RequiredScope, StringComparer.Ordinal) == true)));
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("AssistantAccess", policy => policy.RequireAuthenticatedUser().RequireAssertion(context =>
+    {
+        var scopeClaim = context.User.FindFirst("scp")?.Value ?? context.User.FindFirst("scope")?.Value;
+        return scopeClaim?.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Contains(authentication.RequiredScope, StringComparer.Ordinal) == true;
+    }));
+    options.AddPolicy("AssistantAdmin", policy => policy.RequireAuthenticatedUser().RequireAssertion(context =>
+        RoleAuthorization.HasRole(context.User, authentication.AdminRoleClaim, authentication.AdminRoleName)));
+});
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -123,6 +131,7 @@ if (allowedOrigins.Length > 0)
 
 builder.Services.AddSingleton(new AssistantDataRepository(connectionString));
 builder.Services.AddSingleton(new UserCompanyRepository(connectionString));
+builder.Services.AddSingleton(new AdminCompanyRepository(connectionString));
 builder.Services.AddSingleton(new SamEntityRepository(connectionString));
 builder.Services.AddSingleton(new EmailSubscriptionRepository(connectionString));
 builder.Services.AddSingleton(emailDigestOptions);

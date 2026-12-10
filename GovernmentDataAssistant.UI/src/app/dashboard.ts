@@ -6,6 +6,7 @@ import { AccountInfo } from '@azure/msal-browser';
 import { AssistantApiService } from './assistant-api.service';
 import { AuthService } from './auth.service';
 import {
+  AdminCompanySummary,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
@@ -21,6 +22,9 @@ import {
 export class Dashboard implements OnInit {
   account: AccountInfo | null = null;
   user: UserSummary | null = null;
+  adminCompanies: AdminCompanySummary[] = [];
+  adminCompanySearch = '';
+  selectedAdminCompanyId = '';
   selectedProfileId = '';
   subscription: EmailSubscription | null = null;
   profileForm: CreateCompanyProfileRequest = this.emptyProfileForm();
@@ -31,6 +35,7 @@ export class Dashboard implements OnInit {
   isLoading = true;
   isSavingProfile = false;
   isUpdatingSubscription = false;
+  isCheckingAssistantStatus = false;
   isAsking = false;
 
   constructor(
@@ -77,6 +82,17 @@ export class Dashboard implements OnInit {
     }
   }
 
+  async signUp(): Promise<void> {
+    this.errorMessage = '';
+    try {
+      await this.auth.signUp();
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
   async signOut(): Promise<void> {
     this.errorMessage = '';
     try {
@@ -94,6 +110,23 @@ export class Dashboard implements OnInit {
     this.errorMessage = '';
     await this.loadSubscription();
     this.changeDetector.markForCheck();
+  }
+
+  async checkAssistantStatus(): Promise<void> {
+    if (!this.selectedProfileId) {
+      return;
+    }
+
+    this.isCheckingAssistantStatus = true;
+    this.errorMessage = '';
+    try {
+      await this.loadDashboard(this.selectedProfileId);
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.isCheckingAssistantStatus = false;
+      this.changeDetector.markForCheck();
+    }
   }
 
   async createProfile(): Promise<void> {
@@ -144,8 +177,31 @@ export class Dashboard implements OnInit {
     }
   }
 
+  async searchAdminCompanies(): Promise<void> {
+    if (!this.user?.isAdmin) {
+      return;
+    }
+
+    this.errorMessage = '';
+    try {
+      this.adminCompanies = await this.api.getAdminCompanies(this.adminCompanySearch.trim());
+      if (!this.adminCompanies.some(company => company.id === this.selectedAdminCompanyId)) {
+        this.selectedAdminCompanyId = this.adminCompanies[0]?.id ?? '';
+      }
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
   async askAssistant(): Promise<void> {
-    if (!this.selectedProfile || !this.question.trim()) {
+    if (!this.question.trim()) {
+      return;
+    }
+
+    if (this.user?.isAdmin && !this.selectedAdminCompanyId) {
+      this.errorMessage = 'Select an AI company profile before asking an administrator question.';
       return;
     }
 
@@ -153,7 +209,10 @@ export class Dashboard implements OnInit {
     this.answer = '';
     this.errorMessage = '';
     try {
-      const result = await this.api.ask(this.selectedProfile.id, this.question.trim());
+      const companyProfileId = this.user?.isAdmin ? undefined
+        : this.selectedProfile?.aiCompanyProfileId ? this.selectedProfile.id : undefined;
+      const adminCompanyId = this.user?.isAdmin ? this.selectedAdminCompanyId : undefined;
+      const result = await this.api.ask(this.question.trim(), companyProfileId, adminCompanyId);
       this.answer = result.answer;
     } catch (error) {
       this.errorMessage = this.describeError(error);
@@ -165,6 +224,16 @@ export class Dashboard implements OnInit {
 
   private async loadDashboard(preferredProfileId?: string): Promise<void> {
     this.user = await this.api.getCurrentUser();
+    if (this.user.isAdmin) {
+      this.adminCompanies = await this.api.getAdminCompanies();
+      if (!this.adminCompanies.some(company => company.id === this.selectedAdminCompanyId)) {
+        this.selectedAdminCompanyId = this.adminCompanies[0]?.id ?? '';
+      }
+    } else {
+      this.adminCompanies = [];
+      this.selectedAdminCompanyId = '';
+    }
+
     const preferred = this.profiles.find(profile => profile.id === preferredProfileId);
     const current = this.profiles.find(profile => profile.id === this.selectedProfileId);
     this.selectedProfileId = (preferred ?? current ?? this.profiles[0])?.id ?? '';
