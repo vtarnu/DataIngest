@@ -5,7 +5,9 @@ using Microsoft.Data.SqlClient;
 
 namespace DataIngestionApi.Services;
 
-public sealed class GovernmentDataRepository(string connectionString)
+public sealed class GovernmentDataRepository(
+    string connectionString,
+    ILogger<GovernmentDataRepository> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -24,6 +26,8 @@ public sealed class GovernmentDataRepository(string connectionString)
         GetSamContractOpportunitiesResponse response,
         CancellationToken cancellationToken)
     {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        logger.LogInformation("Starting scheduled opportunities database save for {RecordCount} records", response.OpportunitiesData.Count);
         await using var connection = await OpenConnectionAsync(cancellationToken);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
@@ -48,6 +52,7 @@ public sealed class GovernmentDataRepository(string connectionString)
 
         await RecordSuccessfulSyncAsync(connection, transaction, "SAM_OPPORTUNITIES", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        logger.LogInformation("Committed scheduled opportunities database save for {RecordCount} records in {ElapsedMilliseconds} ms", response.OpportunitiesData.Count, stopwatch.ElapsedMilliseconds);
     }
 
     public async Task SaveScheduledSpendingAwardsAsync(
@@ -122,7 +127,14 @@ public sealed class GovernmentDataRepository(string connectionString)
         GetSamContractOpportunitiesResponse response,
         CancellationToken cancellationToken)
     {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var storedProcedureCalls = 0;
+        logger.LogInformation(
+            "Starting database persistence for SAM.gov opportunities page at offset {Offset}: {RecordCount} records",
+            response.Offset, response.OpportunitiesData.Count);
+        var connectionTimer = System.Diagnostics.Stopwatch.StartNew();
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        logger.LogInformation("Opened SQL connection for opportunities persistence in {ElapsedMilliseconds} ms", connectionTimer.ElapsedMilliseconds);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var opportunity in response.OpportunitiesData)
@@ -136,15 +148,18 @@ public sealed class GovernmentDataRepository(string connectionString)
             var award = opportunity.Award;
             var awardee = award?.Awardee;
             var opportunityId = await UpsertOpportunityAsync(connection, transaction, opportunity, cancellationToken);
+            storedProcedureCalls++;
             var payload = JsonSerializer.Serialize(opportunity, JsonOptions);
             await ExecuteAsync(connection, transaction,
                 "dbo.usp_OpportunityRaw_Upsert",
                 cancellationToken,
                 ("@NoticeId", opportunity.NoticeId), ("@JsonPayload", payload));
+            storedProcedureCalls++;
 
             await ExecuteAsync(connection, transaction,
                 "dbo.usp_Opportunity_DeleteChildren",
                 cancellationToken, ("@OpportunityId", opportunityId));
+            storedProcedureCalls++;
 
             if (opportunity.PointOfContact is not null)
             {
@@ -157,6 +172,7 @@ public sealed class GovernmentDataRepository(string connectionString)
                         ("@FullName", contact.FullName), ("@Title", contact.Title), ("@Email", contact.Email),
                         ("@Phone", contact.Phone), ("@Fax", contact.Fax),
                         ("@AdditionalInfoJson", contact.AdditionalInfo is null ? null : JsonSerializer.Serialize(contact.AdditionalInfo, JsonOptions)));
+                    storedProcedureCalls++;
                 }
             }
 
@@ -168,6 +184,7 @@ public sealed class GovernmentDataRepository(string connectionString)
                     opportunity.PlaceOfPerformance.State?.Code, opportunity.PlaceOfPerformance.State?.Name,
                     opportunity.PlaceOfPerformance.Zip, opportunity.PlaceOfPerformance.Country?.Code,
                     opportunity.PlaceOfPerformance.Country?.Name, cancellationToken);
+                storedProcedureCalls++;
             }
 
             if (awardee?.Location is not null)
@@ -178,6 +195,7 @@ public sealed class GovernmentDataRepository(string connectionString)
                     awardee.Location.State?.Code, awardee.Location.State?.Name,
                     awardee.Location.Zip, awardee.Location.Country?.Code,
                     awardee.Location.Country?.Name, cancellationToken);
+                storedProcedureCalls++;
             }
 
             if (officeAddress is not null)
@@ -186,6 +204,7 @@ public sealed class GovernmentDataRepository(string connectionString)
                     null, null, officeAddress.City, null, officeAddress.State, officeAddress.State,
                     officeAddress.ZipCode ?? officeAddress.Zip, officeAddress.CountryCode, officeAddress.CountryCode,
                     cancellationToken);
+                storedProcedureCalls++;
             }
 
             if (opportunity.ResourceLinks is not null)
@@ -199,12 +218,16 @@ public sealed class GovernmentDataRepository(string connectionString)
                         "dbo.usp_OpportunityAttachment_Insert",
                         cancellationToken,
                         ("@OpportunityId", opportunityId), ("@AttachmentName", name), ("@AttachmentUrl", resourceLink));
+                    storedProcedureCalls++;
                 }
             }
         }
 
         await RecordSuccessfulSyncAsync(connection, transaction, "SAM_OPPORTUNITIES", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        logger.LogInformation(
+            "Committed SAM.gov opportunities page at offset {Offset}: {RecordCount} records, {StoredProcedureCalls} stored-procedure calls, in {ElapsedMilliseconds} ms",
+            response.Offset, response.OpportunitiesData.Count, storedProcedureCalls + 1, stopwatch.ElapsedMilliseconds);
     }
 
     public async Task SaveContractAwardsAsync(

@@ -10,7 +10,8 @@ public sealed class DataIngestionController(
     SamContractOpportunitiesClient opportunitiesClient,
     UsaSpendingAwardsClient awardsClient,
     SamContractAwardsClient contractAwardsClient,
-    GovernmentDataRepository dataRepository) : ControllerBase
+    GovernmentDataRepository dataRepository,
+    ILogger<DataIngestionController> logger) : ControllerBase
 {
     [HttpGet("contract-opportunities", Name = "GetContractOpportunities")]
     [ProducesResponseType(typeof(GetSamContractOpportunitiesResponse), StatusCodes.Status200OK)]
@@ -22,8 +23,21 @@ public sealed class DataIngestionController(
     {
         try
         {
+            logger.LogInformation(
+                "Received opportunities ingestion request for posted dates {PostedFrom}-{PostedTo}, offset {Offset}, limit {Limit}",
+                input.PostedFrom, input.PostedTo, input.Offset, input.Limit);
             var opportunities = await opportunitiesClient.GetContractOpportunitiesAsync(input, cancellationToken);
+            logger.LogInformation(
+                "Persisting SAM.gov opportunities page at offset {Offset}: {RecordCount} records of {TotalRecords}; notice IDs {FirstNoticeId} through {LastNoticeId}",
+                opportunities.Offset,
+                opportunities.OpportunitiesData.Count,
+                opportunities.TotalRecords,
+                opportunities.OpportunitiesData.FirstOrDefault()?.NoticeId,
+                opportunities.OpportunitiesData.LastOrDefault()?.NoticeId);
             await dataRepository.SaveOpportunitiesAsync(opportunities, cancellationToken);
+            logger.LogInformation(
+                "Completed opportunities ingestion for offset {Offset}: {RecordCount} records persisted",
+                opportunities.Offset, opportunities.OpportunitiesData.Count);
             return Ok(opportunities);
         }
         catch (HttpRequestException exception)

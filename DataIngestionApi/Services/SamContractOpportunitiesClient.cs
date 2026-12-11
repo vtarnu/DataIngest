@@ -5,7 +5,10 @@ using DataIngestionApi.Models;
 
 namespace DataIngestionApi.Services;
 
-public sealed class SamContractOpportunitiesClient(HttpClient httpClient, IConfiguration configuration)
+public sealed class SamContractOpportunitiesClient(
+    HttpClient httpClient,
+    IConfiguration configuration,
+    ILogger<SamContractOpportunitiesClient> logger)
 {
     private const string ApiEndpoint = "https://api.sam.gov/opportunities/v2/search";
 
@@ -33,14 +36,21 @@ public sealed class SamContractOpportunitiesClient(HttpClient httpClient, IConfi
 
         var queryString = string.Join("&", query.Select(pair =>
             $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
-        using var response = await httpClient.GetAsync($"{ApiEndpoint}?{queryString}", cancellationToken);
+        var requestUri = $"{ApiEndpoint}?{queryString}";
+        logger.LogInformation("Sending SAM.gov opportunities request GET {RequestUri}", RedactApiKey(requestUri));
+        var requestTimer = System.Diagnostics.Stopwatch.StartNew();
+        using var response = await httpClient.GetAsync(requestUri, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException("SAM.gov returned an unsuccessful response.", null, response.StatusCode);
         }
 
-        return await response.Content.ReadFromJsonAsync<GetSamContractOpportunitiesResponse>(cancellationToken)
+        var result = await response.Content.ReadFromJsonAsync<GetSamContractOpportunitiesResponse>(cancellationToken)
             ?? throw new HttpRequestException("SAM.gov returned an empty opportunities response.", null, HttpStatusCode.BadGateway);
+        logger.LogInformation(
+            "SAM.gov opportunities response returned {RecordCount} records (offset {Offset}, limit {Limit}, total {TotalRecords}) in {ElapsedMilliseconds} ms",
+            result.OpportunitiesData.Count, result.Offset, result.Limit, result.TotalRecords, requestTimer.ElapsedMilliseconds);
+        return result;
     }
 
     public async Task<GetSamContractOpportunitiesResponse> GetContractOpportunitiesAsync(
@@ -86,15 +96,25 @@ public sealed class SamContractOpportunitiesClient(HttpClient httpClient, IConfi
 
         var queryString = string.Join("&", query.Select(pair =>
             $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
-        using var response = await httpClient.GetAsync($"{ApiEndpoint}?{queryString}", cancellationToken);
+        var requestUri = $"{ApiEndpoint}?{queryString}";
+        logger.LogInformation("Sending SAM.gov opportunities request GET {RequestUri}", RedactApiKey(requestUri));
+        var requestTimer = System.Diagnostics.Stopwatch.StartNew();
+        using var response = await httpClient.GetAsync(requestUri, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException("SAM.gov returned an unsuccessful response.", null, response.StatusCode);
         }
 
-        return await response.Content.ReadFromJsonAsync<GetSamContractOpportunitiesResponse>(cancellationToken)
+        var result = await response.Content.ReadFromJsonAsync<GetSamContractOpportunitiesResponse>(cancellationToken)
             ?? throw new HttpRequestException("SAM.gov returned an empty opportunities response.", null, HttpStatusCode.BadGateway);
+        logger.LogInformation(
+            "SAM.gov opportunities response returned {RecordCount} records (offset {Offset}, limit {Limit}, total {TotalRecords}) in {ElapsedMilliseconds} ms",
+            result.OpportunitiesData.Count, result.Offset, result.Limit, result.TotalRecords, requestTimer.ElapsedMilliseconds);
+        return result;
     }
+
+    private static string RedactApiKey(string requestUri) =>
+        System.Text.RegularExpressions.Regex.Replace(requestUri, "([?&]api_key=)[^&]*", "$1[REDACTED]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static void AddIfPresent(IDictionary<string, string> query, string name, string? value)
     {

@@ -17,7 +17,8 @@ builder.Services.AddScoped<DataIngestionApi.Services.GovernmentDataRepository>(s
         throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection to enable database persistence.");
     }
 
-    return new DataIngestionApi.Services.GovernmentDataRepository(connectionString);
+    var logger = services.GetRequiredService<ILogger<DataIngestionApi.Services.GovernmentDataRepository>>();
+    return new DataIngestionApi.Services.GovernmentDataRepository(connectionString, logger);
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();

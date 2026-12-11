@@ -5,7 +5,10 @@ using DataIngestionApi.Models;
 
 namespace DataIngestionApi.Services;
 
-public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguration configuration)
+public sealed class SamContractAwardsClient(
+    HttpClient httpClient,
+    IConfiguration configuration,
+    ILogger<SamContractAwardsClient> logger)
 {
     private const string ApiEndpoint = "https://api.sam.gov/contract-awards/v1/search";
 
@@ -15,15 +18,21 @@ public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguratio
         string? apiRoles = null)
     {
         using var request = CreateRequest(input, apiRoles);
+        logger.LogInformation("Sending SAM.gov contract-awards request GET {RequestUri}", RedactApiKey(request.RequestUri!.ToString()));
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var response = await httpClient.SendAsync(request, cancellationToken);
         EnsureSuccessStatusCode(response);
         EnsureMediaType(response, "application/json");
 
-        return await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(cancellationToken)
+        var result = await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(cancellationToken)
             ?? throw new HttpRequestException(
                 "SAM.gov returned an empty contract-awards response.",
                 null,
                 HttpStatusCode.BadGateway);
+        logger.LogInformation(
+            "SAM.gov contract-awards response returned {RecordCount} records at offset {Offset}, limit {Limit}, in {ElapsedMilliseconds} ms",
+            result.AwardSummary.Count, input.Offset, input.Limit, stopwatch.ElapsedMilliseconds);
+        return result;
     }
 
     public async Task<string> GetSamContractAwardsCsvAsync(
@@ -32,10 +41,14 @@ public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguratio
         string? apiRoles = null)
     {
         using var request = CreateRequest(input, apiRoles);
+        logger.LogInformation("Sending SAM.gov contract-awards CSV request GET {RequestUri}", RedactApiKey(request.RequestUri!.ToString()));
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var response = await httpClient.SendAsync(request, cancellationToken);
         EnsureSuccessStatusCode(response);
         EnsureMediaType(response, "text/csv");
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        var csv = await response.Content.ReadAsStringAsync(cancellationToken);
+        logger.LogInformation("SAM.gov contract-awards CSV response returned {CharacterCount} characters in {ElapsedMilliseconds} ms", csv.Length, stopwatch.ElapsedMilliseconds);
+        return csv;
     }
 
     private HttpRequestMessage CreateRequest(GetSamContractAwardsInput input, string? apiRoles)
@@ -82,6 +95,9 @@ public sealed class SamContractAwardsClient(HttpClient httpClient, IConfiguratio
 
         return request;
     }
+
+    private static string RedactApiKey(string requestUri) =>
+        System.Text.RegularExpressions.Regex.Replace(requestUri, "([?&]api_key=)[^&]*", "$1[REDACTED]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static void EnsureSuccessStatusCode(HttpResponseMessage response)
     {
