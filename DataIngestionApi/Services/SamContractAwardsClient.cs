@@ -22,7 +22,7 @@ public sealed class SamContractAwardsClient(
         CancellationToken cancellationToken,
         string? apiRoles = null)
     {
-        using var request = CreateRequest(input, apiRoles);
+        using var request = CreateRequest(input, apiRoles, requireContractIdSection: true);
         logger.LogInformation("Sending SAM.gov contract-awards request GET {RequestUri}", RedactApiKey(request.RequestUri!.ToString()));
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var response = await httpClient.SendAsync(request, cancellationToken);
@@ -56,7 +56,10 @@ public sealed class SamContractAwardsClient(
         return csv;
     }
 
-    private HttpRequestMessage CreateRequest(GetSamContractAwardsInput input, string? apiRoles)
+    private HttpRequestMessage CreateRequest(
+        GetSamContractAwardsInput input,
+        string? apiRoles,
+        bool requireContractIdSection = false)
     {
         var apiKey = configuration["SAM_API_KEY"];
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -86,6 +89,19 @@ public sealed class SamContractAwardsClient(
             {
                 query[parameter.Name] = text;
             }
+        }
+
+        if (requireContractIdSection && !string.IsNullOrWhiteSpace(input.IncludeSections))
+        {
+            var sections = query["includeSections"]
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            if (!sections.Contains("contractId", StringComparer.OrdinalIgnoreCase))
+            {
+                sections.Add("contractId");
+            }
+
+            query["includeSections"] = string.Join(',', sections);
         }
 
         var queryString = string.Join("&", query.Select(pair =>
