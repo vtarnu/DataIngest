@@ -5,6 +5,7 @@ namespace DataIngestionApi.Services;
 
 public sealed class GovernmentDataSyncService(
     IServiceScopeFactory scopeFactory,
+    GovernmentDataSyncControl control,
     ILogger<GovernmentDataSyncService> logger) : BackgroundService
 {
     private static readonly TimeSpan OpportunitiesInterval = TimeSpan.FromHours(4);
@@ -37,10 +38,38 @@ public sealed class GovernmentDataSyncService(
             [.. SpendingAwardBaseFields, "Start Date", "End Date", "Award Amount", "Total Outlays", "Award Type", "SAI Number", "CFDA Number", "Assistance Listings", "primary_assistance_listing"])
     ];
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
-        RunScheduleAsync("SAM opportunities", OpportunitiesInterval, SyncOpportunitiesAsync, stoppingToken),
-        RunScheduleAsync("USAspending awards", AwardsInterval, SyncSpendingAwardsAsync, stoppingToken),
-        RunScheduleAsync("SAM contract awards", AwardsInterval, SyncContractAwardsAsync, stoppingToken));
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await control.WaitForEnabledAsync(stoppingToken);
+            logger.LogInformation("Government data ingestion schedules enabled.");
+
+            using var scheduleCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var schedules = Task.WhenAll(
+                RunScheduleAsync("SAM opportunities", OpportunitiesInterval, SyncOpportunitiesAsync, scheduleCancellation.Token),
+                RunScheduleAsync("USAspending awards", AwardsInterval, SyncSpendingAwardsAsync, scheduleCancellation.Token),
+                RunScheduleAsync("SAM contract awards", AwardsInterval, SyncContractAwardsAsync, scheduleCancellation.Token));
+
+            try
+            {
+                await control.WaitForDisabledAsync(stoppingToken);
+            }
+            finally
+            {
+                await scheduleCancellation.CancelAsync();
+                try
+                {
+                    await schedules;
+                }
+                catch (OperationCanceledException) when (scheduleCancellation.IsCancellationRequested)
+                {
+                }
+            }
+
+            logger.LogInformation("Government data ingestion schedules disabled.");
+        }
+    }
 
     private async Task RunScheduleAsync(
         string name,

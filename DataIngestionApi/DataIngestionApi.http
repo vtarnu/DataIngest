@@ -28,3 +28,25 @@ Content-Type: application/json
 }
 
 ###
+
+@DataIngestionApi_ScheduleControlKey = <set-this-to-your-secure-local-key>
+
+PUT {{DataIngestionApi_HostAddress}}/api/ingestion/schedule
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
+Content-Type: application/json
+
+{
+  "enabled": true
+}
+
+###
+
+PUT {{DataIngestionApi_HostAddress}}/api/ingestion/schedule
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
+Content-Type: application/json
+
+{
+  "enabled": false
+}
+
+###
