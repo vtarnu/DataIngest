@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using DataIngestionApi.Models;
 
 namespace DataIngestionApi.Services;
@@ -11,6 +12,10 @@ public sealed class SamContractAwardsClient(
     ILogger<SamContractAwardsClient> logger)
 {
     private const string ApiEndpoint = "https://api.sam.gov/contract-awards/v1/search";
+    private static readonly JsonSerializerOptions ResponseJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new SamContractAwardStringConverter() }
+    };
 
     public async Task<GetSamContractAwardsResponse> GetSamContractAwardsAsync(
         GetSamContractAwardsInput input,
@@ -24,7 +29,7 @@ public sealed class SamContractAwardsClient(
         EnsureSuccessStatusCode(response);
         EnsureMediaType(response, "application/json");
 
-        var result = await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(cancellationToken)
+        var result = await response.Content.ReadFromJsonAsync<GetSamContractAwardsResponse>(ResponseJsonOptions, cancellationToken)
             ?? throw new HttpRequestException(
                 "SAM.gov returned an empty contract-awards response.",
                 null,
