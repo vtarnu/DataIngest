@@ -1,8 +1,9 @@
+using DataIngestionApi.Models;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using DataIngestionApi.Models;
 
 namespace DataIngestionApi.Services;
 
@@ -22,10 +23,24 @@ public sealed class UsaSpendingAwardsClient(HttpClient httpClient, ILogger<UsaSp
             "Sending USAspending.gov awards request POST {RequestUri} for award types {AwardTypeCodes}, page {Page}, limit {Limit}",
             ApiEndpoint, string.Join(',', request.Filters.AwardTypeCodes), request.Page, request.Limit);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        httpClient.DefaultRequestHeaders.Accept.Add(
+        new MediaTypeWithQualityHeaderValue("application/json"));
+
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "DataIngestionApi/1.0");
+
+        httpClient.DefaultRequestHeaders.Add(
+            "Accept",
+            "application/json");
+
         using var response = await httpClient.PostAsJsonAsync(ApiEndpoint, request, RequestJsonOptions, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException("USAspending.gov returned an unsuccessful response.", null, response.StatusCode);
+            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            logger.LogError("USAspending request failed. Status={StatusCode}. Body={Body}", response.StatusCode, errorBody);
+
+            throw new HttpRequestException($"USAspending.gov returned {(int)response.StatusCode}: {errorBody}", null, response.StatusCode);
         }
 
         var result = await response.Content.ReadFromJsonAsync<PostUsaSpendingAwardsResponse>(cancellationToken)
