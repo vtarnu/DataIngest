@@ -3,7 +3,9 @@ using Microsoft.Data.SqlClient;
 
 namespace GovernmentDataAssistant.Api.Data;
 
-public sealed class SamEntityRepository(string connectionString)
+public sealed class SamEntityRepository(
+    string connectionString,
+    ILogger<SamEntityRepository> logger)
 {
     public async Task<Guid> UpsertVerifiedEntityAsync(
         string uei,
@@ -15,7 +17,6 @@ public sealed class SamEntityRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_SamEntity_UpsertVerified";
@@ -27,7 +28,11 @@ public sealed class SamEntityRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@IsActiveRegistration", SqlDbType.Bit) { Value = isActiveRegistration });
         command.Parameters.Add(new SqlParameter("@VerifiedUtc", SqlDbType.DateTime2) { Value = verifiedUtc });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is Guid samEntityId
             ? samEntityId
             : throw new InvalidOperationException("The SAM entity upsert procedure did not return an entity identifier.");

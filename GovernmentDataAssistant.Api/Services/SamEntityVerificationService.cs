@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using GovernmentDataAssistant.Api.Data;
@@ -15,11 +16,16 @@ public sealed class SamEntityVerificationService : IDisposable
     });
     private readonly IConfiguration configuration;
     private readonly SamEntityRepository repository;
+    private readonly ILogger<SamEntityVerificationService> logger;
 
-    public SamEntityVerificationService(IConfiguration configuration, SamEntityRepository repository)
+    public SamEntityVerificationService(
+        IConfiguration configuration,
+        SamEntityRepository repository,
+        ILogger<SamEntityVerificationService> logger)
     {
         this.configuration = configuration;
         this.repository = repository;
+        this.logger = logger;
         httpClient.Timeout = TimeSpan.FromSeconds(30);
     }
 
@@ -38,9 +44,45 @@ public sealed class SamEntityVerificationService : IDisposable
         }
 
         var requestUri = $"{EntityEndpoint}?ueiSAM={Uri.EscapeDataString(normalizedUei)}&samRegistered=Yes&registrationStatus=A&api_key={Uri.EscapeDataString(apiKey)}";
-        using var response = await httpClient.GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogInformation("Calling SAM.gov entity verification.");
+        HttpResponseMessage response;
+        try
+        {
+            response = await httpClient.GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation(
+                "SAM.gov entity verification was canceled after {ElapsedMilliseconds} ms.",
+                stopwatch.ElapsedMilliseconds);
+            throw;
+        }
+        catch (OperationCanceledException exception)
+        {
+            logger.LogError(
+                "SAM.gov entity verification timed out after {ElapsedMilliseconds} ms ({ExceptionType}).",
+                stopwatch.ElapsedMilliseconds,
+                exception.GetType().Name);
+            throw new TimeoutException("SAM.gov entity verification request timed out.");
+        }
+        catch (HttpRequestException exception)
+        {
+            logger.LogError(
+                "SAM.gov entity verification failed after {ElapsedMilliseconds} ms with HTTP status {StatusCode}.",
+                stopwatch.ElapsedMilliseconds,
+                exception.StatusCode);
+            throw new HttpRequestException("SAM.gov entity verification request failed.", null, exception.StatusCode);
+        }
+
+        using var responseLifetime = response;
+        logger.LogInformation(
+            "SAM.gov entity verification returned HTTP {StatusCode} in {ElapsedMilliseconds} ms.",
+            (int)response.StatusCode,
+            stopwatch.ElapsedMilliseconds);
         if (!response.IsSuccessStatusCode)
         {
+            logger.LogWarning("SAM.gov entity verification returned a non-success status.");
             throw new HttpRequestException(
                 $"SAM.gov entity verification returned HTTP {(int)response.StatusCode} ({response.StatusCode}).",
                 null,
@@ -52,6 +94,7 @@ public sealed class SamEntityVerificationService : IDisposable
         var entity = FindEntity(document.RootElement, normalizedUei);
         if (entity is null)
         {
+            logger.LogInformation("SAM.gov returned no matching entity.");
             return new SamEntityVerificationResponse(false, null, normalizedUei, null, null, null, false, null);
         }
 
@@ -76,6 +119,9 @@ public sealed class SamEntityVerificationService : IDisposable
             verifiedUtc,
             cancellationToken);
 
+        logger.LogInformation(
+            "SAM.gov entity verification matched an entity with active registration: {IsActiveRegistration}.",
+            isActive);
         return new SamEntityVerificationResponse(
             true,
             samEntityId,

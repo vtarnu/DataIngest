@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -30,15 +31,20 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
         """;
 
     private readonly HttpClient httpClient;
+    private readonly ILogger<AzureOpenAiToolClient> logger;
     private readonly Uri completionEndpoint;
     private readonly string apiKey;
     private readonly string deploymentName;
     private readonly int maxToolCalls;
     private readonly int maxRowsPerTool;
 
-    public AzureOpenAiToolClient(HttpClient httpClient, IConfiguration configuration)
+    public AzureOpenAiToolClient(
+        HttpClient httpClient,
+        IConfiguration configuration,
+        ILogger<AzureOpenAiToolClient> logger)
     {
         this.httpClient = httpClient;
+        this.logger = logger;
         var endpoint = configuration["AzureOpenAI:Endpoint"];
         apiKey = configuration["AzureOpenAI:ApiKey"] ?? string.Empty;
         deploymentName = configuration["AzureOpenAI:DeploymentName"] ?? string.Empty;
@@ -123,9 +129,45 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
             request.Headers.Add("api-key", apiKey);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var stopwatch = Stopwatch.StartNew();
+            logger.LogInformation(
+                "Calling Azure OpenAI deployment {DeploymentName} for response round {ResponseRound}.",
+                deploymentName,
+                responseNumber + 1);
+            HttpResponseMessage response;
+            try
+            {
+                response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                logger.LogInformation(
+                    "Azure OpenAI request for deployment {DeploymentName} was canceled after {ElapsedMilliseconds} ms.",
+                    deploymentName,
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(
+                    exception,
+                    "Azure OpenAI request for deployment {DeploymentName} failed after {ElapsedMilliseconds} ms.",
+                    deploymentName,
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+
+            using var responseLifetime = response;
+            logger.LogInformation(
+                "Azure OpenAI returned HTTP {StatusCode} for deployment {DeploymentName} in {ElapsedMilliseconds} ms.",
+                (int)response.StatusCode,
+                deploymentName,
+                stopwatch.ElapsedMilliseconds);
             if (!response.IsSuccessStatusCode)
             {
+                logger.LogWarning(
+                    "Azure OpenAI completion request failed with HTTP status {StatusCode}.",
+                    (int)response.StatusCode);
                 throw new HttpRequestException(
                     $"Azure OpenAI returned HTTP {(int)response.StatusCode} ({response.StatusCode}) for assistant response generation.",
                     null,
@@ -135,6 +177,15 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
             using var responseJson = await JsonDocument.ParseAsync(
                 await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
             var root = responseJson.RootElement;
+            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                logger.LogInformation(
+                    "Azure OpenAI token usage: prompt {PromptTokenCount}, completion {CompletionTokenCount}, total {TotalTokenCount}.",
+                    ReadOptionalInteger(usage, "prompt_tokens"),
+                    ReadOptionalInteger(usage, "completion_tokens"),
+                    ReadOptionalInteger(usage, "total_tokens"));
+            }
+
             if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
             {
                 throw new InvalidOperationException("Azure OpenAI returned no assistant response choices.");
@@ -145,6 +196,11 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
             {
                 throw new InvalidOperationException("Azure OpenAI returned an assistant response without a finish reason.");
             }
+
+            logger.LogInformation(
+                "Azure OpenAI response round {ResponseRound} finished with reason {FinishReason}.",
+                responseNumber + 1,
+                finishReason.GetString());
 
             if (finishReason.GetString() == "content_filter")
             {
@@ -159,6 +215,9 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
 
             if (message.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
             {
+                logger.LogInformation(
+                    "Azure OpenAI requested {ToolCallCount} assistant data tool call(s).",
+                    toolCalls.GetArrayLength());
                 if (toolCallsMade + toolCalls.GetArrayLength() > maxToolCalls)
                 {
                     throw new InvalidOperationException("Azure OpenAI exceeded the configured assistant tool-call limit.");
@@ -314,4 +373,9 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
 
         return value.GetString()!;
     }
+
+    private static int? ReadOptionalInteger(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out var value) && value.TryGetInt32(out var result)
+            ? result
+            : null;
 }

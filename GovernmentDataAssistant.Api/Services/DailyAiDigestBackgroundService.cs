@@ -15,6 +15,9 @@ public sealed class DailyAiDigestBackgroundService(
         DateOnly? lastRunDate = null;
         var nextRetryUtc = DateTimeOffset.MinValue;
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5), timeProvider);
+        logger.LogInformation(
+            "Daily AI digest service started; scheduled send hour is {DailySendHourUtc}:00 UTC.",
+            options.DailySendHourUtc);
 
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
@@ -28,7 +31,9 @@ public sealed class DailyAiDigestBackgroundService(
 
             try
             {
-                await SendDueDigestsAsync(stoppingToken);
+                logger.LogInformation("Checking for due AI email digests at {NowUtc}.", now);
+                var sentCount = await SendDueDigestsAsync(stoppingToken);
+                logger.LogInformation("AI email digest check completed; {SentCount} email(s) sent.", sentCount);
                 lastRunDate = today;
                 nextRetryUtc = now.AddHours(1);
             }
@@ -43,8 +48,9 @@ public sealed class DailyAiDigestBackgroundService(
         }
     }
 
-    private async Task SendDueDigestsAsync(CancellationToken cancellationToken)
+    private async Task<int> SendDueDigestsAsync(CancellationToken cancellationToken)
     {
+        var sentCount = 0;
         IReadOnlyList<AiDigestDelivery> deliveries;
         do
         {
@@ -59,6 +65,7 @@ public sealed class DailyAiDigestBackgroundService(
                         delivery.Opportunities,
                         cancellationToken);
                     await repository.MarkSentAsync(delivery.SubscriptionId, cancellationToken);
+                    sentCount++;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -66,12 +73,15 @@ public sealed class DailyAiDigestBackgroundService(
                 }
                 catch (Exception exception)
                 {
-                    logger.LogError(exception,
-                        "Could not send AI digest for subscription {SubscriptionId}; it will be retried after the claim cooldown.",
-                        delivery.SubscriptionId);
+                    logger.LogError(
+                        "Could not send AI digest for subscription {SubscriptionId}; failure type {ExceptionType}. It will be retried after the claim cooldown.",
+                        delivery.SubscriptionId,
+                        exception.GetType().Name);
                 }
             }
         }
         while (deliveries.Count > 0);
+
+        return sentCount;
     }
 }

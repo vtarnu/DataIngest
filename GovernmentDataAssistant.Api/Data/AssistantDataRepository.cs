@@ -3,12 +3,13 @@ using Microsoft.Data.SqlClient;
 
 namespace GovernmentDataAssistant.Api.Data;
 
-public sealed class AssistantDataRepository(string connectionString)
+public sealed class AssistantDataRepository(
+    string connectionString,
+    ILogger<AssistantDataRepository> logger)
 {
     public async Task<Guid?> GetCompanyIdAsync(string issuer, string subject, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_GetUserCompany";
@@ -16,7 +17,11 @@ public sealed class AssistantDataRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@Issuer", SqlDbType.NVarChar, 500) { Value = issuer });
         command.Parameters.Add(new SqlParameter("@Subject", SqlDbType.NVarChar, 200) { Value = subject });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is Guid companyId ? companyId : null;
     }
 
@@ -74,14 +79,17 @@ public sealed class AssistantDataRepository(string connectionString)
         Action<SqlCommand> addParameters)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = procedureName;
         command.CommandTimeout = 30;
         addParameters(command);
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         if (result is null or DBNull)
         {
             throw new InvalidOperationException($"The assistant data procedure {procedureName} returned no JSON result.");

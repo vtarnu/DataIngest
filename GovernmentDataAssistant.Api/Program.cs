@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Azure.Communication.Email;
@@ -8,6 +9,7 @@ using GovernmentDataAssistant.Api.Identity;
 using GovernmentDataAssistant.Api.Options;
 using GovernmentDataAssistant.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -129,11 +131,21 @@ if (allowedOrigins.Length > 0)
         policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 }
 
-builder.Services.AddSingleton(new AssistantDataRepository(connectionString));
-builder.Services.AddSingleton(new UserCompanyRepository(connectionString));
-builder.Services.AddSingleton(new AdminCompanyRepository(connectionString));
-builder.Services.AddSingleton(new SamEntityRepository(connectionString));
-builder.Services.AddSingleton(new EmailSubscriptionRepository(connectionString));
+builder.Services.AddSingleton(sp => new AssistantDataRepository(
+    connectionString,
+    sp.GetRequiredService<ILogger<AssistantDataRepository>>()));
+builder.Services.AddSingleton(sp => new UserCompanyRepository(
+    connectionString,
+    sp.GetRequiredService<ILogger<UserCompanyRepository>>()));
+builder.Services.AddSingleton(sp => new AdminCompanyRepository(
+    connectionString,
+    sp.GetRequiredService<ILogger<AdminCompanyRepository>>()));
+builder.Services.AddSingleton(sp => new SamEntityRepository(
+    connectionString,
+    sp.GetRequiredService<ILogger<SamEntityRepository>>()));
+builder.Services.AddSingleton(sp => new EmailSubscriptionRepository(
+    connectionString,
+    sp.GetRequiredService<ILogger<EmailSubscriptionRepository>>()));
 builder.Services.AddSingleton(emailDigestOptions);
 builder.Services.AddSingleton<AuthenticatedUserService>();
 builder.Services.AddSingleton<SamEntityVerificationService>();
@@ -158,6 +170,51 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseRouting();
+var httpLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ApiRequest");
+app.Use(async (context, next) =>
+{
+    var stopwatch = Stopwatch.StartNew();
+    var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
+    try
+    {
+        await next();
+    }
+    finally
+    {
+        var statusCode = context.Response.StatusCode;
+        if (statusCode >= StatusCodes.Status500InternalServerError)
+        {
+            httpLogger.LogError(
+                "HTTP {Method} {Route} returned {StatusCode} in {ElapsedMilliseconds} ms (request {RequestId}).",
+                context.Request.Method,
+                route,
+                statusCode,
+                stopwatch.ElapsedMilliseconds,
+                context.TraceIdentifier);
+        }
+        else if (statusCode >= StatusCodes.Status400BadRequest)
+        {
+            httpLogger.LogWarning(
+                "HTTP {Method} {Route} returned {StatusCode} in {ElapsedMilliseconds} ms (request {RequestId}).",
+                context.Request.Method,
+                route,
+                statusCode,
+                stopwatch.ElapsedMilliseconds,
+                context.TraceIdentifier);
+        }
+        else
+        {
+            httpLogger.LogInformation(
+                "HTTP {Method} {Route} returned {StatusCode} in {ElapsedMilliseconds} ms (request {RequestId}).",
+                context.Request.Method,
+                route,
+                statusCode,
+                stopwatch.ElapsedMilliseconds,
+                context.TraceIdentifier);
+        }
+    }
+});
 if (allowedOrigins.Length > 0)
 {
     app.UseCors();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Azure;
@@ -6,7 +7,10 @@ using GovernmentDataAssistant.Api.Models.Email;
 
 namespace GovernmentDataAssistant.Api.Services;
 
-public sealed class AzureCommunicationEmailSender(EmailClient client, EmailDigestOptions options) : IAiDigestEmailSender
+public sealed class AzureCommunicationEmailSender(
+    EmailClient client,
+    EmailDigestOptions options,
+    ILogger<AzureCommunicationEmailSender> logger) : IAiDigestEmailSender
 {
     public async Task SendDailyDigestAsync(
         string recipientEmail,
@@ -69,10 +73,41 @@ public sealed class AzureCommunicationEmailSender(EmailClient client, EmailDiges
                 PlainText = content.ToString()
             });
 
-        var operation = await client.SendAsync(WaitUntil.Completed, email, cancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogInformation(
+            "Submitting daily AI digest through Azure Communication Services with {OpportunityCount} opportunity item(s).",
+            opportunities.Count);
+        EmailSendOperation operation;
+        try
+        {
+            operation = await client.SendAsync(WaitUntil.Completed, email, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation(
+                "Azure Communication Services email submission was canceled after {ElapsedMilliseconds} ms.",
+                stopwatch.ElapsedMilliseconds);
+            throw;
+        }
+        catch (RequestFailedException exception)
+        {
+            logger.LogError(
+                "Azure Communication Services email submission failed with HTTP status {Status} and error code {ErrorCode} after {ElapsedMilliseconds} ms.",
+                exception.Status,
+                exception.ErrorCode,
+                stopwatch.ElapsedMilliseconds);
+            throw new InvalidOperationException(
+                $"Azure Communication Services email submission failed (HTTP status {exception.Status}, error code {exception.ErrorCode}).");
+        }
+
+        logger.LogInformation(
+            "Azure Communication Services email operation completed with status {Status} after {ElapsedMilliseconds} ms.",
+            operation.Value.Status,
+            stopwatch.ElapsedMilliseconds);
         if (operation.Value.Status != EmailSendStatus.Succeeded)
         {
-            throw new InvalidOperationException($"Azure Communication Services did not complete email delivery (status: {operation.Value.Status}).");
+            throw new InvalidOperationException(
+                $"Azure Communication Services email operation completed with status {operation.Value.Status}.");
         }
     }
 

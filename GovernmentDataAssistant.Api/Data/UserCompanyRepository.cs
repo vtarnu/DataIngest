@@ -4,7 +4,9 @@ using Microsoft.Data.SqlClient;
 
 namespace GovernmentDataAssistant.Api.Data;
 
-public sealed class UserCompanyRepository(string connectionString)
+public sealed class UserCompanyRepository(
+    string connectionString,
+    ILogger<UserCompanyRepository> logger)
 {
     public async Task<Guid> UpsertUserAsync(
         string issuer,
@@ -14,7 +16,6 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_User_Upsert";
@@ -24,7 +25,11 @@ public sealed class UserCompanyRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@Email", SqlDbType.NVarChar, 320) { Value = (object?)email ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("@EmailVerified", SqlDbType.Bit) { Value = emailVerified });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is Guid userId
             ? userId
             : throw new InvalidOperationException("The user upsert procedure did not return a user identifier.");
@@ -33,13 +38,16 @@ public sealed class UserCompanyRepository(string connectionString)
     public async Task<DateTime> GetUserCreatedAtAsync(Guid userId, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_User_GetCreatedAt";
         command.CommandTimeout = 30;
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is DateTime createdAt
             ? createdAt
             : throw new InvalidOperationException("The user lookup procedure did not return a creation timestamp.");
@@ -50,21 +58,28 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_CompanyProfile_ListForUser";
         command.CommandTimeout = 30;
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
 
-        var profiles = new List<CompanyProfileResponse>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            profiles.Add(ReadCompanyProfile(reader));
-        }
+        return await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            async (query, token) =>
+            {
+                var profiles = new List<CompanyProfileResponse>();
+                await using var reader = await query.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    profiles.Add(ReadCompanyProfile(reader));
+                }
 
-        return profiles;
+                return profiles;
+            },
+            profiles => profiles.Count);
     }
 
     public async Task<CompanyProfileResponse?> GetCompanyProfileAsync(
@@ -73,7 +88,6 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_CompanyProfile_GetForUser";
@@ -81,8 +95,15 @@ public sealed class UserCompanyRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId });
 
-        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCompanyProfile(reader) : null;
+        return await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            async (query, token) =>
+            {
+                await using var reader = await query.ExecuteReaderAsync(CommandBehavior.SingleRow, token);
+                return await reader.ReadAsync(token) ? ReadCompanyProfile(reader) : null;
+            });
     }
 
     public async Task<Guid> CreateCompanyProfileAsync(
@@ -93,7 +114,6 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_CompanyProfile_Create";
@@ -102,7 +122,11 @@ public sealed class UserCompanyRepository(string connectionString)
             profile.Capabilities, profile.PrimaryNAICS, samEntityId, samUei);
         command.Parameters.Add(new SqlParameter("@CreatedByUserId", SqlDbType.UniqueIdentifier) { Value = userId });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is Guid companyProfileId
             ? companyProfileId
             : throw new InvalidOperationException("The company profile creation procedure did not return an identifier.");
@@ -117,7 +141,6 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_CompanyProfile_Update";
@@ -127,7 +150,11 @@ public sealed class UserCompanyRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is bool updated && updated;
     }
 
@@ -137,7 +164,6 @@ public sealed class UserCompanyRepository(string connectionString)
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_ResolveCompanyAIProfile";
@@ -145,7 +171,11 @@ public sealed class UserCompanyRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId });
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
+        var result = await DatabaseOperationLog.ExecuteAsync(
+            logger,
+            command,
+            cancellationToken,
+            static (query, token) => query.ExecuteScalarAsync(token));
         return result is Guid aiCompanyProfileId ? aiCompanyProfileId : null;
     }
 
