@@ -7,6 +7,7 @@ import {
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
+  UpdateCompanyProfileRequest,
   UserSummary,
 } from './models';
 import { AuthService } from './auth.service';
@@ -36,6 +37,17 @@ export class AssistantApiService {
   async createCompanyProfile(request: CreateCompanyProfileRequest): Promise<CompanyProfile> {
     return firstValueFrom(this.http.post<CompanyProfile>(
       this.url('/api/company-profiles'),
+      request,
+      await this.options(),
+    ));
+  }
+
+  async updateCompanyProfile(
+    companyProfileId: string,
+    request: UpdateCompanyProfileRequest,
+  ): Promise<CompanyProfile> {
+    return firstValueFrom(this.http.put<CompanyProfile>(
+      this.url(`/api/company-profiles/${encodeURIComponent(companyProfileId)}`),
       request,
       await this.options(),
     ));

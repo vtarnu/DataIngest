@@ -58,7 +58,7 @@
           @if (profiles.length > 0) {
             <label class="profile-picker">
               <span class="visually-hidden">Choose a company profile</span>
-              <select [(ngModel)]="selectedProfileId" (ngModelChange)="onProfileChanged()">
+              <select [(ngModel)]="selectedProfileId" (ngModelChange)="onProfileChanged()" [disabled]="isUpdatingProfile">
                 @for (profile of profiles; track profile.id) {
                   <option [value]="profile.id">{{ profile.companyName }}</option>
                 }
@@ -72,23 +72,66 @@
             <div class="profile-summary-title">
               <h3>{{ profile.companyName }}</h3>
               <span class="role-badge">{{ profile.membershipRole }}</span>
+              @if (profile.membershipRole === 'Owner' && !isEditingProfile) {
+                <button class="button button-quiet profile-edit-toggle" type="button" (click)="startProfileEdit()">
+                  Edit profile
+                </button>
+              }
             </div>
-            @if (profile.website) {
-              <p><span class="detail-label">Website</span> <a [href]="profile.website" target="_blank" rel="noopener noreferrer">{{ profile.website }}</a></p>
-            }
-            @if (profile.primaryNAICS) {
-              <p><span class="detail-label">Primary NAICS</span> {{ profile.primaryNAICS }}</p>
-            }
-            @if (profile.samUei) {
-              <p><span class="detail-label">SAM UEI</span> {{ profile.samUei }}</p>
-              <p><span class="detail-label">SAM status</span> {{ profile.isSAMRegistered ? 'Active' : 'Not active' }}
-                @if (profile.samVerificationCurrent) { <span class="status-pill">Recently verified</span> }
-              </p>
+            @if (isEditingProfile) {
+              <form class="profile-edit-form" #editProfileFormElement="ngForm" (ngSubmit)="saveProfileChanges()">
+                <label>
+                  Company name <span aria-hidden="true">*</span>
+                  <input name="editCompanyName" [(ngModel)]="editProfileForm.companyName" required maxlength="250" autocomplete="organization">
+                </label>
+                <label>
+                  Website
+                  <input name="editWebsite" [(ngModel)]="editProfileForm.website" type="url" maxlength="250" placeholder="https://example.com" autocomplete="url">
+                </label>
+                <label>
+                  Primary NAICS
+                  <input name="editPrimaryNAICS" [(ngModel)]="editProfileForm.primaryNAICS" inputmode="numeric" maxlength="6" placeholder="6-digit industry code">
+                </label>
+                <label>
+                  SAM.gov UEI <span class="optional-label">optional</span>
+                  <input name="editSamUei" [(ngModel)]="editProfileForm.samUei" minlength="12" maxlength="12" placeholder="12-character UEI">
+                  <span class="field-hint">A supplied UEI must have an active SAM.gov registration. Leave blank to unlink it.</span>
+                </label>
+                <label>
+                  Capabilities
+                  <textarea name="editCapabilities" [(ngModel)]="editProfileForm.capabilities" maxlength="12000" rows="3" placeholder="Describe your company's capabilities"></textarea>
+                </label>
+                <label>
+                  Company description
+                  <textarea name="editDescription" [(ngModel)]="editProfileForm.description" maxlength="20000" rows="4" placeholder="Share your experience and focus areas"></textarea>
+                </label>
+                <div class="profile-form-actions">
+                  <button class="button button-primary" type="submit" [disabled]="editProfileFormElement.invalid || isUpdatingProfile">
+                    @if (isUpdatingProfile) { Saving… } @else { Save changes }
+                  </button>
+                  <button class="button button-quiet" type="button" [disabled]="isUpdatingProfile" (click)="cancelProfileEdit()">
+                    Cancel
+                  </button>
+                </div>
+              </form>
             } @else {
-              <p class="small-copy">No SAM.gov entity is linked. A UEI is optional.</p>
-            }
-            @if (profile.description) {
-              <p class="profile-description">{{ profile.description }}</p>
+              @if (profile.website) {
+                <p><span class="detail-label">Website</span> <a [href]="profile.website" target="_blank" rel="noopener noreferrer">{{ profile.website }}</a></p>
+              }
+              @if (profile.primaryNAICS) {
+                <p><span class="detail-label">Primary NAICS</span> {{ profile.primaryNAICS }}</p>
+              }
+              @if (profile.samUei) {
+                <p><span class="detail-label">SAM UEI</span> {{ profile.samUei }}</p>
+                <p><span class="detail-label">SAM status</span> {{ profile.isSAMRegistered ? 'Active' : 'Not active' }}
+                  @if (profile.samVerificationCurrent) { <span class="status-pill">Recently verified</span> }
+                </p>
+              } @else {
+                <p class="small-copy">No SAM.gov entity is linked. A UEI is optional.</p>
+              }
+              @if (profile.description) {
+                <p class="profile-description">{{ profile.description }}</p>
+              }
             }
           </div>
 

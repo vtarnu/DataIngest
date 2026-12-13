@@ -10,6 +10,7 @@ import {
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
+  UpdateCompanyProfileRequest,
   UserSummary,
 } from './models';
 
@@ -28,12 +29,15 @@ export class Dashboard implements OnInit {
   selectedProfileId = '';
   subscription: EmailSubscription | null = null;
   profileForm: CreateCompanyProfileRequest = this.emptyProfileForm();
+  editProfileForm: UpdateCompanyProfileRequest = this.emptyProfileForm();
   question = '';
   answer = '';
   message = '';
   errorMessage = '';
   isLoading = true;
   isSavingProfile = false;
+  isEditingProfile = false;
+  isUpdatingProfile = false;
   isUpdatingSubscription = false;
   isCheckingAssistantStatus = false;
   isAsking = false;
@@ -105,11 +109,70 @@ export class Dashboard implements OnInit {
   }
 
   async onProfileChanged(): Promise<void> {
+    this.isEditingProfile = false;
+    this.editProfileForm = this.emptyProfileForm();
     this.subscription = null;
     this.message = '';
     this.errorMessage = '';
     await this.loadSubscription();
     this.changeDetector.markForCheck();
+  }
+
+  startProfileEdit(): void {
+    const profile = this.selectedProfile;
+    if (!profile || profile.membershipRole !== 'Owner') {
+      this.errorMessage = 'Only a company profile owner can edit profile details.';
+      return;
+    }
+
+    this.editProfileForm = {
+      companyName: profile.companyName,
+      website: profile.website ?? '',
+      description: profile.description ?? '',
+      capabilities: profile.capabilities ?? '',
+      primaryNAICS: profile.primaryNAICS ?? '',
+      samUei: profile.samUei ?? '',
+    };
+    this.message = '';
+    this.errorMessage = '';
+    this.isEditingProfile = true;
+  }
+
+  cancelProfileEdit(): void {
+    this.isEditingProfile = false;
+    this.editProfileForm = this.emptyProfileForm();
+    this.errorMessage = '';
+  }
+
+  async saveProfileChanges(): Promise<void> {
+    const profile = this.selectedProfile;
+    if (!profile || profile.membershipRole !== 'Owner') {
+      this.errorMessage = 'Only a company profile owner can edit profile details.';
+      return;
+    }
+
+    this.isUpdatingProfile = true;
+    this.message = '';
+    this.errorMessage = '';
+    try {
+      const updated = await this.api.updateCompanyProfile(profile.id, {
+        companyName: this.editProfileForm.companyName.trim(),
+        website: this.optionalValue(this.editProfileForm.website),
+        description: this.optionalValue(this.editProfileForm.description),
+        capabilities: this.optionalValue(this.editProfileForm.capabilities),
+        primaryNAICS: this.optionalValue(this.editProfileForm.primaryNAICS),
+        samUei: this.optionalValue(this.editProfileForm.samUei)?.toUpperCase() ?? null,
+      });
+      this.isEditingProfile = false;
+      this.editProfileForm = this.emptyProfileForm();
+      await this.loadDashboard(updated.id);
+      this.message = `Company profile "${updated.companyName}" updated.`;
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.isUpdatingProfile = false;
+      this.changeDetector.markForCheck();
+    }
   }
 
   async checkAssistantStatus(): Promise<void> {

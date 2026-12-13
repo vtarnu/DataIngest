@@ -4,14 +4,14 @@ This separate worker enriches existing `dbo.Opportunities` rows and analyzes exi
 
 ## Configuration
 
-Provide settings through environment variables, .NET user secrets, or another secure configuration provider; do not put credentials in `appsettings.json`:
+Non-secret settings are in `appsettings.json`. Provide the Azure OpenAI API key through .NET user secrets, environment variables, or another secure configuration provider; do not put credentials in `appsettings.json`:
 
 - `ConnectionStrings__DefaultConnection` — SQL Server connection string; the same key is used by `DataIngestionApi` and `GovernmentDataAssistant.Api`. No connection credentials are stored in the checked-in settings file.
-- `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root, such as `https://your-resource.openai.azure.com` (no deployment or API path).
+- `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root, such as `https://your-resource.openai.azure.com` (no deployment or API path); a default is in `appsettings.json`.
 - `AzureOpenAI__ApiKey` — Azure OpenAI API key.
-- `AzureOpenAI__DeploymentName` — deployed chat model for opportunity profiles.
+- `AzureOpenAI__DeploymentName` — deployed chat model for opportunity profiles; a default is in `appsettings.json`.
 - `AzureOpenAI__EmbeddingDeploymentName` — deployed embedding model.
-- `AzureOpenAI__EmbeddingVersion` — model/version label persisted with vectors, up to 50 characters (for example `text-embedding-3-small`). Update this value when changing the embedding model/version to reprocess vectors.
+- `AzureOpenAI__EmbeddingVersion` — model/version label persisted with vectors, up to 50 characters (for example `text-embedding-3-small`). Set this and the embedding deployment in `appsettings.json` or a secure configuration provider; update the version when changing the embedding model/version to reprocess vectors.
 
 For local development, set secrets from this project directory with `dotnet user-secrets set`. In deployed environments, use a secret store or secure configuration provider. The worker currently uses API-key authentication.
 

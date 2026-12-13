@@ -43,6 +43,15 @@ export interface CreateCompanyProfileRequest {
   samUei: string | null;
 }
 
+export interface UpdateCompanyProfileRequest {
+  companyName: string;
+  website: string | null;
+  description: string | null;
+  capabilities: string | null;
+  primaryNAICS: string | null;
+  samUei: string | null;
+}
+
 export interface EmailSubscription {
   enabled: boolean;
   email: string | null;

@@ -6,7 +6,7 @@ Angular and TypeScript single-page application for Entra External ID sign-in, us
 
 1. Install Node.js 24.15 or later from an Angular-supported LTS release line, plus npm.
 2. Edit `public/app-config.json` with the Entra External ID SPA client ID, HTTPS authority, API delegated scope, and API URL. These are public client settings, not secrets.
-3. In the External Configuration Tenant, configure a sign-up/sign-in user flow, add `http://localhost:4200` as the SPA redirect URI, and grant the SPA the API's `assistant.access` delegated permission. Configure the API token to include email and email verification claims if daily digests are needed.
+3. In the External Configuration Tenant, configure a sign-up/sign-in user flow, and add each exact UI origin (including scheme, host, and port) as a **Single-page application redirect URI** on the SPA registration. This includes `http://localhost:4200` locally and the production UI origin. MSAL uses `window.location.origin` as the post-logout redirect URI too; if that URI is not registered, Entra remains on its signed-out confirmation page instead of returning to the UI. Grant the SPA the API's `assistant.access` delegated permission. Configure the API token to include email and email verification claims if daily digests are needed.
 4. Configure the API's `Assistant__AllowedOrigins__0` as `http://localhost:4200` and its Entra authority and API audience to match the tenant and API registration. Start the API at `https://localhost:58870`.
 5. From this directory run `npm install`, then `npm start`; open `http://localhost:4200`.
 
@@ -14,7 +14,7 @@ The sign-in and sign-up buttons redirect to the configured Entra External ID use
 
 ## Features
 
-- Create company profiles tied to the signed-in user; SAM UEI is optional and is verified by the API when supplied.
+- Create company profiles tied to the signed-in user and edit profile details as an owner; SAM UEI is optional and is verified by the API when supplied.
 - View company profile details and choose among profiles the user can access.
 - Opt in or out of a daily AI-scored opportunity digest for each profile. The recipient is the user's verified identity-provider email.
 - Ask general government-contracting questions without a company profile, and company-specific questions after a matching AI profile is linked.
