@@ -20,9 +20,9 @@ public sealed class AzureCommunicationEmailSender(
     {
         var safeCompanyName = CleanText(companyName);
         var content = new StringBuilder()
-            .AppendLine($"Daily AI opportunity digest for {safeCompanyName}")
+            .AppendLine($"Daily opportunity digest for {safeCompanyName}")
             .AppendLine()
-            .AppendLine("These are the current opportunity matches produced by the AI worker for your company profile.")
+            .AppendLine("These are the current opportunity matches produced for your company profile.")
             .AppendLine();
 
         if (opportunities.Count == 0)
@@ -68,7 +68,7 @@ public sealed class AzureCommunicationEmailSender(
         var email = new EmailMessage(
             options.SenderAddress!,
             recipientEmail,
-            new EmailContent($"Daily AI opportunity digest for {safeCompanyName}")
+            new EmailContent($"Daily opportunity digest for {safeCompanyName}")
             {
                 PlainText = content.ToString()
             });

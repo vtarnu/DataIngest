@@ -230,8 +230,8 @@ export class Dashboard implements OnInit {
         !this.subscription.enabled,
       );
       this.message = this.subscription.enabled
-        ? 'Daily AI opportunity emails are enabled for this company profile.'
-        : 'Daily AI opportunity emails are turned off.';
+        ? 'Daily opportunity emails are enabled for this company profile.'
+        : 'Daily opportunity emails are turned off.';
     } catch (error) {
       this.errorMessage = this.describeError(error);
     } finally {

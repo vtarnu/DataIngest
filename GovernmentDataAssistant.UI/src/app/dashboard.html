@@ -18,7 +18,7 @@
     <section class="welcome-card">
       <p class="eyebrow">AI-powered government opportunities</p>
       <h1>Find opportunities that fit your business.</h1>
-      <p class="welcome-copy">Sign in to manage your company profile, get daily AI opportunity emails, and ask questions about your matches.</p>
+      <p class="welcome-copy">Sign in to manage your company profile, get daily opportunity emails, and ask questions about your matches.</p>
       @if (!identityConfigured) {
         <p class="notice notice-warning" role="status">Configure the Entra External ID SPA settings in <code>public/app-config.json</code> to enable sign-in and sign-up.</p>
       }
@@ -137,7 +137,7 @@
 
           <div class="subscription-box">
             <div>
-              <h3>Daily AI opportunity digest</h3>
+              <h3>Daily opportunity digest</h3>
               <p>Get a daily email with up to five current opportunity matches ranked for this company.</p>
               @if (subscription; as preference) {
                 @if (!preference.deliveryConfigured) {
