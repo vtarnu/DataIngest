@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using GovernmentDataAssistant.Api.Data;
 using GovernmentDataAssistant.Api.Models.Users;
@@ -11,8 +12,7 @@ public sealed class SamEntityVerificationService : IDisposable
     private const string EntityEndpoint = "https://api.sam.gov/entity-information/v3/entities";
     private readonly HttpClient httpClient = new(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectTimeout = TimeSpan.FromSeconds(15)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     });
     private readonly IConfiguration configuration;
     private readonly SamEntityRepository repository;
@@ -26,7 +26,9 @@ public sealed class SamEntityVerificationService : IDisposable
         this.configuration = configuration;
         this.repository = repository;
         this.logger = logger;
-        httpClient.Timeout = TimeSpan.FromSeconds(30);
+        httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("GovernmentDataAssistant.Api/1.0");
+        httpClient.Timeout = TimeSpan.FromSeconds(90);
     }
 
     public async Task<SamEntityVerificationResponse> VerifyAsync(string uei, CancellationToken cancellationToken)

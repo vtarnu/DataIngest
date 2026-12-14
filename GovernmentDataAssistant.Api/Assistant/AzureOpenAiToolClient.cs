@@ -94,6 +94,10 @@ public sealed class AzureOpenAiToolClient : IAzureOpenAiToolClient
             new { role = "system", content = systemMessage },
             new { role = "user", content = question }
         };
+        logger.LogInformation(
+            "Sending assistant question to Azure OpenAI. Company context included: {HasCompanyContext}. Question: {Question}",
+            companyId is not null,
+            question);
 
         var toolCallsMade = 0;
         for (var responseNumber = 0; responseNumber <= maxToolCalls; responseNumber++)

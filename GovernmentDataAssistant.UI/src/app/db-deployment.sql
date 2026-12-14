@@ -1679,8 +1679,9 @@ BEGIN
 	IF @Limit < 1 OR @Limit > 30
 		THROW 50060, 'Limit must be between 1 and 30.', 1;
 
-	SELECT
+	SELECT COALESCE
 	(
+		(
 		SELECT TOP (@Limit)
 			opportunity.Id AS OpportunityId,
 			opportunity.NoticeId,
@@ -1723,6 +1724,8 @@ BEGIN
 		  )
 		ORDER BY score.Score DESC, opportunity.ResponseDeadline ASC, opportunity.PostedDate DESC
 		FOR JSON PATH
+		),
+		N'[]'
 	) AS JsonResult;
 END;
 GO
