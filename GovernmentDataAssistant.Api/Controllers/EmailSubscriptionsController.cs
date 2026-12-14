@@ -1,6 +1,7 @@
 using GovernmentDataAssistant.Api.Data;
 using GovernmentDataAssistant.Api.Identity;
 using GovernmentDataAssistant.Api.Models;
+using GovernmentDataAssistant.Api.Models.Email;
 using GovernmentDataAssistant.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -14,6 +15,7 @@ public sealed class EmailSubscriptionsController(
     AuthenticatedUserService authenticatedUserService,
     UserCompanyRepository userCompanyRepository,
     EmailSubscriptionRepository subscriptionRepository,
+    IAiDigestEmailSender emailSender,
     EmailDigestOptions emailDigestOptions) : ControllerBase
 {
     [HttpGet("{companyProfileId:guid}")]
@@ -86,6 +88,80 @@ public sealed class EmailSubscriptionsController(
         var enabled = await subscriptionRepository.SetEnabledAsync(
             userId.Value, companyProfileId, request.Enabled, cancellationToken);
         return Ok(ToResponse(enabled, identity));
+    }
+
+    [HttpPost("{companyProfileId:guid}/send-now")]
+    [ProducesResponseType<EmailDigestSendResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<EmailDigestSendResponse>> SendNow(
+        Guid companyProfileId,
+        CancellationToken cancellationToken)
+    {
+        var identity = ExternalUserIdentity.FromPrincipal(User);
+        var userId = await authenticatedUserService.EnsureUserAsync(User, cancellationToken);
+        if (identity is null || userId is null)
+        {
+            return Forbid();
+        }
+
+        var profile = await userCompanyRepository.GetCompanyProfileAsync(userId.Value, companyProfileId, cancellationToken);
+        if (profile is null)
+        {
+            return NotFound();
+        }
+
+        if (!emailDigestOptions.IsConfigured)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails { Title = "Email delivery is not configured" });
+        }
+
+        if (!identity.EmailVerified || string.IsNullOrWhiteSpace(identity.Email))
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "A verified email address is required",
+                Detail = "Verify an email address with your identity provider before sending a digest."
+            });
+        }
+
+        var enabled = await subscriptionRepository.GetEnabledAsync(userId.Value, companyProfileId, cancellationToken);
+        if (enabled is null)
+        {
+            return NotFound();
+        }
+
+        if (!enabled.Value)
+        {
+            return Conflict(new ProblemDetails { Title = "The email digest subscription is disabled" });
+        }
+
+        var deliveries = await subscriptionRepository.ClaimForSendNowAsync(
+            userId.Value,
+            companyProfileId,
+            cancellationToken);
+        var delivery = deliveries.SingleOrDefault();
+        if (delivery is null)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "The digest is not currently eligible to send",
+                Detail = "The subscription may be inactive or still within its send cooldown."
+            });
+        }
+
+        await emailSender.SendDailyDigestAsync(
+            delivery.RecipientEmail,
+            delivery.CompanyName,
+            delivery.Opportunities,
+            cancellationToken);
+        await subscriptionRepository.MarkSentAsync(delivery.SubscriptionId, cancellationToken);
+
+        return Ok(new EmailDigestSendResponse("Submitted"));
     }
 
     private EmailSubscriptionResponse ToResponse(bool enabled, ExternalUserIdentity identity) =>

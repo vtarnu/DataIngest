@@ -149,6 +149,7 @@ builder.Services.AddSingleton(sp => new EmailSubscriptionRepository(
 builder.Services.AddSingleton(emailDigestOptions);
 builder.Services.AddSingleton<AuthenticatedUserService>();
 builder.Services.AddSingleton<SamEntityVerificationService>();
+builder.Services.AddSingleton<IAiDigestEmailSender, UnconfiguredAiDigestEmailSender>();
 if (emailDigestConfigured)
 {
     builder.Services.AddSingleton(new EmailClient(new Uri(emailEndpointSetting!), new DefaultAzureCredential()));
@@ -176,13 +177,21 @@ app.Use(async (context, next) =>
 {
     var stopwatch = Stopwatch.StartNew();
     var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
+    Exception? requestException = null;
     try
     {
         await next();
     }
+    catch (Exception exception)
+    {
+        requestException = exception;
+        throw;
+    }
     finally
     {
-        var statusCode = context.Response.StatusCode;
+        var statusCode = requestException is null
+            ? context.Response.StatusCode
+            : StatusCodes.Status500InternalServerError;
         if (statusCode >= StatusCodes.Status500InternalServerError)
         {
             httpLogger.LogError(

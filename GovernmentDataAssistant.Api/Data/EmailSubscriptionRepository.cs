@@ -62,13 +62,38 @@ public sealed class EmailSubscriptionRepository(
             : throw new InvalidOperationException("The email subscription procedure did not return its enabled state.");
     }
 
-    public async Task<IReadOnlyList<AiDigestDelivery>> ClaimDueAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<AiDigestDelivery>> ClaimDueAsync(CancellationToken cancellationToken) =>
+        ClaimAsync(null, null, cancellationToken);
+
+    public Task<IReadOnlyList<AiDigestDelivery>> ClaimForSendNowAsync(
+        Guid userId,
+        Guid companyProfileId,
+        CancellationToken cancellationToken) =>
+        ClaimAsync(userId, companyProfileId, cancellationToken);
+
+    private async Task<IReadOnlyList<AiDigestDelivery>> ClaimAsync(
+        Guid? userId,
+        Guid? companyProfileId,
+        CancellationToken cancellationToken)
     {
+        if (userId.HasValue != companyProfileId.HasValue)
+        {
+            throw new ArgumentException("Both userId and companyProfileId must be specified together.");
+        }
+
         await using var connection = new SqlConnection(connectionString);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_EmailSubscription_ClaimDue";
         command.CommandTimeout = 60;
+        command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier)
+        {
+            Value = userId.HasValue ? (object)userId.Value : DBNull.Value
+        });
+        command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier)
+        {
+            Value = companyProfileId.HasValue ? (object)companyProfileId.Value : DBNull.Value
+        });
 
         return await DatabaseOperationLog.ExecuteAsync(
             logger,

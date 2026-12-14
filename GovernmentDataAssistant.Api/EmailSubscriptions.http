@@ -1,0 +1,7 @@
+@baseUrl = https://localhost:58870
+@companyProfileId = REPLACE_WITH_YOUR_COMPANY_PROFILE_ID
+@accessToken = REPLACE_WITH_YOUR_ACCESS_TOKEN
+
+### Send the authenticated user's digest immediately
+POST {{baseUrl}}/api/email-subscriptions/{{companyProfileId}}/send-now
+Authorization: Bearer {{accessToken}}

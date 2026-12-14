@@ -1576,10 +1576,16 @@ PRINT N'Creating Procedure [dbo].[usp_Assistant_EmailSubscription_ClaimDue]...';
 
 GO
 CREATE PROCEDURE [dbo].[usp_Assistant_EmailSubscription_ClaimDue]
+	@UserId UNIQUEIDENTIFIER = NULL,
+	@CompanyProfileId UNIQUEIDENTIFIER = NULL
 AS
 BEGIN
 	SET NOCOUNT ON;
 	SET XACT_ABORT ON;
+
+	IF (@UserId IS NULL AND @CompanyProfileId IS NOT NULL)
+		OR (@UserId IS NOT NULL AND @CompanyProfileId IS NULL)
+		THROW 50082, 'UserId and CompanyProfileId must be specified together.', 1;
 
 	DECLARE @NowUtc DATETIME2 = SYSUTCDATETIME();
 	DECLARE @Claimed TABLE
@@ -1609,6 +1615,8 @@ BEGIN
 		  AND NULLIF(LTRIM(RTRIM(appUser.Email)), N'') IS NOT NULL
 		  AND (subscription.LastSentUtc IS NULL OR subscription.LastSentUtc <= DATEADD(HOUR, -20, @NowUtc))
 		  AND (subscription.LastAttemptUtc IS NULL OR subscription.LastAttemptUtc <= DATEADD(HOUR, -1, @NowUtc))
+		  AND (@UserId IS NULL OR subscription.UserId = @UserId)
+		  AND (@CompanyProfileId IS NULL OR subscription.CompanyProfileId = @CompanyProfileId)
 		ORDER BY COALESCE(subscription.LastSentUtc, CONVERT(DATETIME2, '19000101')),
 			subscription.CreatedAt
 	)
