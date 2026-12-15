@@ -367,7 +367,12 @@ export class Dashboard implements OnInit {
     this.answer = '';
     this.errorMessage = '';
     try {
-      const companyProfileId = this.user?.isAdmin ? undefined : this.selectedProfile?.id;
+      const selectedProfile = this.selectedProfile;
+      const hasCompanyMatchingContext = !!selectedProfile
+        && (!!selectedProfile.aiCompanyProfileId || !!selectedProfile.capabilities?.trim());
+      const companyProfileId = this.user?.isAdmin || !hasCompanyMatchingContext
+        ? undefined
+        : selectedProfile.id;
       const adminCompanyId = this.user?.isAdmin ? this.selectedAdminCompanyId : undefined;
       const result = await this.api.ask(this.question.trim(), companyProfileId, adminCompanyId);
       this.answer = result.answer;

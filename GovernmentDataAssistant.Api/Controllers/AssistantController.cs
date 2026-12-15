@@ -49,6 +49,8 @@ public sealed class AssistantController(
         }
 
         Guid? companyId = null;
+        Guid? authorizedCompanyProfileId = null;
+        var hasDeclaredCapabilities = false;
         if (request.AdminCompanyId is { } adminCompanyId)
         {
             if (!isAdmin)
@@ -70,19 +72,29 @@ public sealed class AssistantController(
                 return Forbid();
             }
 
-            companyId = await userCompanyRepository.GetAiCompanyProfileIdAsync(
+            var profile = await userCompanyRepository.GetCompanyProfileAsync(
                 userId.Value, companyProfileId, cancellationToken);
-            if (companyId is null)
+            if (profile is null)
+            {
+                return NotFound(new ProblemDetails { Title = "Company profile not found" });
+            }
+
+            if (profile.AICompanyProfileId is null && string.IsNullOrWhiteSpace(profile.Capabilities))
             {
                 return Conflict(new ProblemDetails
                 {
-                    Title = "Company profile is not ready for AI assistance",
-                    Detail = "Select a company profile you can access that is linked to an AI company profile. A verified SAM UEI may be required before the existing AI data can be associated."
+                    Title = "Company profile is not ready for matching",
+                    Detail = "Add company capabilities or link a verified SAM.gov entity with government-award data before asking company-specific questions."
                 });
             }
+
+            companyId = profile.AICompanyProfileId;
+            authorizedCompanyProfileId = profile.Id;
+            hasDeclaredCapabilities = !string.IsNullOrWhiteSpace(profile.Capabilities);
         }
 
-        var answer = await agent.AnswerAsync(question, companyId, isAdmin, cancellationToken);
+        var answer = await agent.AnswerAsync(
+            question, companyId, authorizedCompanyProfileId, hasDeclaredCapabilities, isAdmin, cancellationToken);
         return Ok(new AskResponse(answer));
     }
 }

@@ -61,6 +61,66 @@ public sealed class OpportunityScoreRepository(string connectionString)
         return scores;
     }
 
+    public async Task<IReadOnlyList<CompanyProfileOpportunityScoreInput>> GetPendingForProfilesAsync(
+        Guid? afterCompanyProfileId,
+        Guid? afterOpportunityId,
+        int batchSize,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_CompanyProfileOpportunityScore_GetPending";
+        command.CommandTimeout = 60;
+        command.Parameters.Add(new SqlParameter("@AfterCompanyProfileId", SqlDbType.UniqueIdentifier)
+        {
+            Value = afterCompanyProfileId is { } companyProfileId ? companyProfileId : DBNull.Value
+        });
+        command.Parameters.Add(new SqlParameter("@AfterOpportunityId", SqlDbType.UniqueIdentifier)
+        {
+            Value = afterOpportunityId is { } opportunityId ? opportunityId : DBNull.Value
+        });
+        command.Parameters.Add(new SqlParameter("@BatchSize", SqlDbType.Int) { Value = batchSize });
+
+        var scores = new List<CompanyProfileOpportunityScoreInput>(batchSize);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            scores.Add(new CompanyProfileOpportunityScoreInput(
+                reader.GetGuid(0),
+                ReadString(reader, 1),
+                ReadString(reader, 2),
+                ReadString(reader, 3),
+                ReadString(reader, 4),
+                ReadString(reader, 5),
+                ReadString(reader, 6),
+                ReadString(reader, 7),
+                ReadString(reader, 8),
+                ReadString(reader, 9),
+                reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                reader.GetDateTime(11),
+                reader.IsDBNull(12) ? null : reader.GetDateTime(12),
+                reader.GetGuid(13),
+                ReadString(reader, 14),
+                ReadString(reader, 15),
+                ReadString(reader, 16),
+                ReadString(reader, 17),
+                ReadString(reader, 18),
+                reader.IsDBNull(19) ? null : reader.GetDateTime(19),
+                ReadString(reader, 20),
+                ReadString(reader, 21),
+                ReadString(reader, 22),
+                ReadString(reader, 23),
+                reader.IsDBNull(24) ? null : reader.GetInt32(24),
+                ReadString(reader, 25),
+                reader.IsDBNull(26) ? null : reader.GetDateTime(26),
+                reader.IsDBNull(27) ? null : reader.GetDateTime(27)));
+        }
+
+        return scores;
+    }
+
     public async Task SaveAsync(AiOpportunityScore score, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -83,6 +143,43 @@ public sealed class OpportunityScoreRepository(string connectionString)
         command.Parameters.Add(new SqlParameter("@CompanyProfileGeneratedUtc", SqlDbType.DateTime2)
         {
             Value = score.CompanyProfileGeneratedUtc is { } companyUtc ? companyUtc : DBNull.Value
+        });
+        command.Parameters.Add(new SqlParameter("@OpportunityProfileGeneratedUtc", SqlDbType.DateTime2)
+        {
+            Value = score.OpportunityProfileGeneratedUtc is { } profileUtc ? profileUtc : DBNull.Value
+        });
+        command.Parameters.Add(new SqlParameter("@OpportunityLastSyncedUtc", SqlDbType.DateTime2)
+        {
+            Value = score.OpportunityLastSyncedUtc is { } sourceUtc ? sourceUtc : DBNull.Value
+        });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task SaveForProfileAsync(
+        CompanyProfileOpportunityScore score,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_CompanyProfileOpportunityScore_Upsert";
+        command.CommandTimeout = 60;
+        command.Parameters.Add(new SqlParameter("@Id", SqlDbType.UniqueIdentifier) { Value = score.Id });
+        command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = score.CompanyProfileId });
+        command.Parameters.Add(new SqlParameter("@OpportunityId", SqlDbType.UniqueIdentifier) { Value = score.OpportunityId });
+        command.Parameters.Add(new SqlParameter("@Score", SqlDbType.Decimal)
+        {
+            Precision = 5,
+            Scale = 2,
+            Value = score.Score
+        });
+        command.Parameters.Add(new SqlParameter("@Recommendation", SqlDbType.NVarChar, 50) { Value = score.Recommendation });
+        command.Parameters.Add(new SqlParameter("@ReasoningJson", SqlDbType.NVarChar, -1) { Value = score.ReasoningJson });
+        command.Parameters.Add(new SqlParameter("@CompanyProfileUpdatedAt", SqlDbType.DateTime2) { Value = score.CompanyProfileUpdatedAt });
+        command.Parameters.Add(new SqlParameter("@GovernmentProfileGeneratedUtc", SqlDbType.DateTime2)
+        {
+            Value = score.GovernmentProfileGeneratedUtc is { } governmentUtc ? governmentUtc : DBNull.Value
         });
         command.Parameters.Add(new SqlParameter("@OpportunityProfileGeneratedUtc", SqlDbType.DateTime2)
         {

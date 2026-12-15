@@ -18,7 +18,7 @@ The sign-in and sign-up buttons redirect to the configured Entra External ID use
 - View company profile details and choose among profiles the user can access.
 - Edit the signed-in user's display, first, and last name on their Entra External ID profile using Microsoft Graph delegated access.
 - Opt in or out of a daily AI-scored opportunity digest for each profile. The recipient is the user's verified identity-provider email.
-- Ask general government-contracting questions without a company profile, and company-specific questions after a matching AI profile is linked.
+- Ask general government-contracting questions without a company profile. Profiles with declared capabilities can use personalized matching without a linked UEI; profiles without declared capabilities use linked government-award data.
 - Entra administrator-role users can select an ingested AI company profile; regular users remain scoped to their active company memberships.
 
 The public Nicera Software overview is shown on the app's sign-in page and workspace. Set `contactEmail` and `companyWebsite` in `public/app-config.json` to publish Nicera's real contact details; leave either empty to omit that link.

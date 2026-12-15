@@ -7,6 +7,8 @@ public sealed class AssistantAgent(IAzureOpenAiToolClient toolClient, AssistantD
     public Task<string> AnswerAsync(
         string question,
         Guid? companyId,
+        Guid? companyProfileId,
+        bool hasDeclaredCapabilities,
         bool isAdmin,
         CancellationToken cancellationToken)
     {
@@ -15,6 +17,7 @@ public sealed class AssistantAgent(IAzureOpenAiToolClient toolClient, AssistantD
             throw new ArgumentException("A question is required.", nameof(question));
         }
 
-        return toolClient.CompleteAsync(question, companyId, isAdmin, dataRepository, cancellationToken);
+        return toolClient.CompleteAsync(
+            question, companyId, companyProfileId, hasDeclaredCapabilities, isAdmin, dataRepository, cancellationToken);
     }
 }

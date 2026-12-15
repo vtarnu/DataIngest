@@ -816,6 +816,36 @@ CREATE NONCLUSTERED INDEX [IX_CompanyProfiles_CreatedByUserId]
 
 
 GO
+PRINT N'Creating Table [dbo].[CompanyProfileOpportunityScores]...';
+
+
+GO
+CREATE TABLE [dbo].[CompanyProfileOpportunityScores] (
+    [Id]                            UNIQUEIDENTIFIER NOT NULL,
+    [CompanyProfileId]              UNIQUEIDENTIFIER NOT NULL,
+    [OpportunityId]                 UNIQUEIDENTIFIER NOT NULL,
+    [Score]                         DECIMAL (5, 2)   NOT NULL,
+    [Recommendation]                NVARCHAR (50)    NOT NULL,
+    [ReasoningJson]                 NVARCHAR (MAX)   NOT NULL,
+    [CompanyProfileUpdatedAt]        DATETIME2 (7)    NOT NULL,
+    [GovernmentProfileGeneratedUtc] DATETIME2 (7)    NULL,
+    [OpportunityProfileGeneratedUtc] DATETIME2 (7)    NULL,
+    [OpportunityLastSyncedUtc]      DATETIME2 (7)    NULL,
+    [CreatedUtc]                    DATETIME2 (7)    NOT NULL,
+    CONSTRAINT [PK_CompanyProfileOpportunityScores] PRIMARY KEY CLUSTERED ([Id] ASC),
+    CONSTRAINT [FK_CompanyProfileOpportunityScores_CompanyProfiles]
+        FOREIGN KEY ([CompanyProfileId]) REFERENCES [dbo].[CompanyProfiles] ([Id]),
+    CONSTRAINT [FK_CompanyProfileOpportunityScores_Opportunities]
+        FOREIGN KEY ([OpportunityId]) REFERENCES [dbo].[Opportunities] ([Id])
+);
+
+
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_CompanyProfileOpportunityScores_Profile_Opportunity]
+    ON [dbo].[CompanyProfileOpportunityScores]([CompanyProfileId] ASC, [OpportunityId] ASC);
+
+
+GO
 PRINT N'Creating Index [dbo].[CompanyProfiles].[UX_CompanyProfiles_SamEntityId]...';
 
 
@@ -1437,6 +1467,126 @@ BEGIN
 	END CATCH;
 END;
 GO
+PRINT N'Creating Procedure [dbo].[usp_CompanyProfileOpportunityScore_Upsert]...';
+
+
+GO
+CREATE PROCEDURE [dbo].[usp_CompanyProfileOpportunityScore_Upsert]
+	@Id UNIQUEIDENTIFIER,
+	@CompanyProfileId UNIQUEIDENTIFIER,
+	@OpportunityId UNIQUEIDENTIFIER,
+	@Score DECIMAL(5,2),
+	@Recommendation NVARCHAR(50),
+	@ReasoningJson NVARCHAR(MAX),
+	@CompanyProfileUpdatedAt DATETIME2,
+	@GovernmentProfileGeneratedUtc DATETIME2 = NULL,
+	@OpportunityProfileGeneratedUtc DATETIME2 = NULL,
+	@OpportunityLastSyncedUtc DATETIME2 = NULL
+AS
+BEGIN
+	SET NOCOUNT ON;
+
+	IF @Score IS NULL OR @Score < 0 OR @Score > 100
+		THROW 50083, 'Score must be between 0 and 100.', 1;
+
+	IF (@Score >= 75 AND @Recommendation <> N'Strong Fit')
+		OR (@Score >= 50 AND @Score < 75 AND @Recommendation <> N'Potential Fit')
+		OR (@Score < 50 AND @Recommendation <> N'Not Recommended')
+		THROW 50084, 'Recommendation must match the score band.', 1;
+
+	IF @ReasoningJson IS NULL OR ISJSON(@ReasoningJson) <> 1 OR LEFT(LTRIM(@ReasoningJson), 1) <> '{'
+		THROW 50085, 'ReasoningJson must be a JSON object.', 1;
+
+	DECLARE @CurrentCompanyProfileUpdatedAt DATETIME2;
+	DECLARE @CurrentGovernmentProfileGeneratedUtc DATETIME2;
+	DECLARE @CurrentOpportunityProfileGeneratedUtc DATETIME2;
+	DECLARE @CurrentOpportunityLastSyncedUtc DATETIME2;
+	DECLARE @CompanyExists BIT = 0;
+	DECLARE @OpportunityExists BIT = 0;
+
+	BEGIN TRY
+		BEGIN TRANSACTION;
+
+		SELECT
+			@CurrentCompanyProfileUpdatedAt = companyProfile.UpdatedAt,
+			@CurrentGovernmentProfileGeneratedUtc = governmentProfile.LastGeneratedUtc,
+			@CompanyExists = 1
+		FROM dbo.CompanyProfiles AS companyProfile WITH (UPDLOCK, HOLDLOCK)
+		LEFT JOIN dbo.AICompanyProfiles AS governmentProfile
+			ON governmentProfile.CompanyId = companyProfile.AICompanyProfileId
+		WHERE companyProfile.Id = @CompanyProfileId
+		  AND NULLIF(LTRIM(RTRIM(companyProfile.Capabilities)), N'') IS NOT NULL;
+
+		IF @CompanyExists = 0
+			THROW 50086, 'A company profile with declared capabilities does not exist.', 1;
+
+		SELECT
+			@CurrentOpportunityProfileGeneratedUtc = opportunityProfile.GeneratedUtc,
+			@CurrentOpportunityLastSyncedUtc = opportunity.LastSyncedUtc,
+			@OpportunityExists = 1
+		FROM dbo.Opportunities AS opportunity WITH (UPDLOCK, HOLDLOCK)
+		INNER JOIN dbo.AIOpportunityProfiles AS opportunityProfile WITH (UPDLOCK, HOLDLOCK)
+			ON opportunityProfile.OpportunityId = opportunity.Id
+		WHERE opportunity.Id = @OpportunityId;
+
+		IF @OpportunityExists = 0
+			THROW 50087, 'Opportunity or its AI profile does not exist.', 1;
+
+		IF @CurrentOpportunityLastSyncedUtc IS NOT NULL
+			AND (@CurrentOpportunityProfileGeneratedUtc IS NULL
+				OR @CurrentOpportunityProfileGeneratedUtc < @CurrentOpportunityLastSyncedUtc)
+			THROW 50088, 'The opportunity AI profile is older than its source opportunity.', 1;
+
+		IF @CurrentCompanyProfileUpdatedAt <> @CompanyProfileUpdatedAt
+			THROW 50089, 'The company profile changed while its opportunity score was being generated.', 1;
+
+		IF (@CurrentGovernmentProfileGeneratedUtc IS NULL AND @GovernmentProfileGeneratedUtc IS NOT NULL)
+			OR (@CurrentGovernmentProfileGeneratedUtc IS NOT NULL AND @GovernmentProfileGeneratedUtc IS NULL)
+			OR (@CurrentGovernmentProfileGeneratedUtc IS NOT NULL AND @GovernmentProfileGeneratedUtc IS NOT NULL
+				AND @CurrentGovernmentProfileGeneratedUtc <> @GovernmentProfileGeneratedUtc)
+			THROW 50090, 'The government profile changed while its opportunity score was being generated.', 1;
+
+		IF (@CurrentOpportunityProfileGeneratedUtc IS NULL AND @OpportunityProfileGeneratedUtc IS NOT NULL)
+			OR (@CurrentOpportunityProfileGeneratedUtc IS NOT NULL AND @OpportunityProfileGeneratedUtc IS NULL)
+			OR (@CurrentOpportunityProfileGeneratedUtc IS NOT NULL AND @OpportunityProfileGeneratedUtc IS NOT NULL
+				AND @CurrentOpportunityProfileGeneratedUtc <> @OpportunityProfileGeneratedUtc)
+			THROW 50091, 'The opportunity AI profile changed while its score was being generated.', 1;
+
+		IF (@CurrentOpportunityLastSyncedUtc IS NULL AND @OpportunityLastSyncedUtc IS NOT NULL)
+			OR (@CurrentOpportunityLastSyncedUtc IS NOT NULL AND @OpportunityLastSyncedUtc IS NULL)
+			OR (@CurrentOpportunityLastSyncedUtc IS NOT NULL AND @CurrentOpportunityLastSyncedUtc <> @OpportunityLastSyncedUtc)
+			THROW 50092, 'The opportunity source changed while its score was being generated.', 1;
+
+		MERGE dbo.CompanyProfileOpportunityScores WITH (HOLDLOCK) AS target
+		USING (SELECT @CompanyProfileId AS CompanyProfileId, @OpportunityId AS OpportunityId) AS source
+			ON target.CompanyProfileId = source.CompanyProfileId AND target.OpportunityId = source.OpportunityId
+		WHEN MATCHED THEN UPDATE SET
+			Score = @Score,
+			Recommendation = @Recommendation,
+			ReasoningJson = @ReasoningJson,
+			CompanyProfileUpdatedAt = @CompanyProfileUpdatedAt,
+			GovernmentProfileGeneratedUtc = @GovernmentProfileGeneratedUtc,
+			OpportunityProfileGeneratedUtc = @OpportunityProfileGeneratedUtc,
+			OpportunityLastSyncedUtc = @OpportunityLastSyncedUtc,
+			CreatedUtc = SYSUTCDATETIME()
+		WHEN NOT MATCHED THEN INSERT
+			(Id, CompanyProfileId, OpportunityId, Score, Recommendation, ReasoningJson,
+			 CompanyProfileUpdatedAt, GovernmentProfileGeneratedUtc, OpportunityProfileGeneratedUtc,
+			 OpportunityLastSyncedUtc, CreatedUtc)
+		VALUES
+			(@Id, @CompanyProfileId, @OpportunityId, @Score, @Recommendation, @ReasoningJson,
+			 @CompanyProfileUpdatedAt, @GovernmentProfileGeneratedUtc, @OpportunityProfileGeneratedUtc,
+			 @OpportunityLastSyncedUtc, SYSUTCDATETIME());
+
+		COMMIT TRANSACTION;
+	END TRY
+	BEGIN CATCH
+		IF XACT_STATE() <> 0
+			ROLLBACK TRANSACTION;
+		THROW;
+	END CATCH;
+END;
+GO
 PRINT N'Creating Procedure [dbo].[usp_AIOpportunityProfile_Upsert]...';
 
 
@@ -1635,26 +1785,75 @@ BEGIN
 		COALESCE(
 			(
 				SELECT TOP (5)
-					opportunity.Title,
-					opportunity.Agency,
-					opportunity.NaicsCode,
-					opportunity.ResponseDeadline,
-					opportunity.UiLink,
-					score.Score AS FitScore,
-					score.Recommendation
-				FROM dbo.AIOpportunityScores AS score
-				INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = score.OpportunityId
-				INNER JOIN dbo.AICompanyProfiles AS aiCompany ON aiCompany.CompanyId = score.CompanyId
-				INNER JOIN dbo.AIOpportunityProfiles AS aiOpportunity ON aiOpportunity.OpportunityId = opportunity.Id
-				WHERE score.CompanyId = profile.AICompanyProfileId
-				  AND (score.CompanyProfileGeneratedUtc = aiCompany.LastGeneratedUtc
-					OR (score.CompanyProfileGeneratedUtc IS NULL AND aiCompany.LastGeneratedUtc IS NULL))
-				  AND (score.OpportunityProfileGeneratedUtc = aiOpportunity.GeneratedUtc
-					OR (score.OpportunityProfileGeneratedUtc IS NULL AND aiOpportunity.GeneratedUtc IS NULL))
-				  AND (score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
-					OR (score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL))
-				  AND (opportunity.LastSyncedUtc IS NULL OR aiOpportunity.GeneratedUtc >= opportunity.LastSyncedUtc)
-				ORDER BY score.Score DESC, opportunity.ResponseDeadline ASC, opportunity.PostedDate DESC
+					matches.Title,
+					matches.Agency,
+					matches.NaicsCode,
+					matches.ResponseDeadline,
+					matches.UiLink,
+					matches.FitScore,
+					matches.Recommendation
+				FROM
+				(
+					SELECT
+						opportunity.Title,
+						opportunity.Agency,
+						opportunity.NaicsCode,
+						opportunity.ResponseDeadline,
+						opportunity.UiLink,
+						score.Score AS FitScore,
+						score.Recommendation,
+						opportunity.PostedDate
+					FROM dbo.CompanyProfileOpportunityScores AS score
+					INNER JOIN dbo.CompanyProfiles AS companyProfile
+						ON companyProfile.Id = score.CompanyProfileId
+					LEFT JOIN dbo.AICompanyProfiles AS aiCompany
+						ON aiCompany.CompanyId = companyProfile.AICompanyProfileId
+					INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = score.OpportunityId
+					INNER JOIN dbo.AIOpportunityProfiles AS aiOpportunity ON aiOpportunity.OpportunityId = opportunity.Id
+					WHERE companyProfile.Id = profile.Id
+					  AND NULLIF(LTRIM(RTRIM(companyProfile.Capabilities)), N'') IS NOT NULL
+					  AND score.CompanyProfileUpdatedAt = companyProfile.UpdatedAt
+					  AND
+					  (
+						(score.GovernmentProfileGeneratedUtc IS NULL AND aiCompany.LastGeneratedUtc IS NULL)
+						OR score.GovernmentProfileGeneratedUtc = aiCompany.LastGeneratedUtc
+					  )
+					  AND
+					  (
+						(score.OpportunityProfileGeneratedUtc IS NULL AND aiOpportunity.GeneratedUtc IS NULL)
+						OR score.OpportunityProfileGeneratedUtc = aiOpportunity.GeneratedUtc
+					  )
+					  AND
+					  (
+						(score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+						OR score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+					  )
+					  AND (opportunity.LastSyncedUtc IS NULL OR aiOpportunity.GeneratedUtc >= opportunity.LastSyncedUtc)
+					UNION ALL
+					SELECT
+						opportunity.Title,
+						opportunity.Agency,
+						opportunity.NaicsCode,
+						opportunity.ResponseDeadline,
+						opportunity.UiLink,
+						score.Score AS FitScore,
+						score.Recommendation,
+						opportunity.PostedDate
+					FROM dbo.AIOpportunityScores AS score
+					INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = score.OpportunityId
+					INNER JOIN dbo.AICompanyProfiles AS aiCompany ON aiCompany.CompanyId = score.CompanyId
+					INNER JOIN dbo.AIOpportunityProfiles AS aiOpportunity ON aiOpportunity.OpportunityId = opportunity.Id
+					WHERE NULLIF(LTRIM(RTRIM(profile.Capabilities)), N'') IS NULL
+					  AND score.CompanyId = profile.AICompanyProfileId
+					  AND (score.CompanyProfileGeneratedUtc = aiCompany.LastGeneratedUtc
+						OR (score.CompanyProfileGeneratedUtc IS NULL AND aiCompany.LastGeneratedUtc IS NULL))
+					  AND (score.OpportunityProfileGeneratedUtc = aiOpportunity.GeneratedUtc
+						OR (score.OpportunityProfileGeneratedUtc IS NULL AND aiOpportunity.GeneratedUtc IS NULL))
+					  AND (score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+						OR (score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL))
+					  AND (opportunity.LastSyncedUtc IS NULL OR aiOpportunity.GeneratedUtc >= opportunity.LastSyncedUtc)
+				) AS matches
+				ORDER BY matches.FitScore DESC, matches.ResponseDeadline ASC, matches.PostedDate DESC
 				FOR JSON PATH
 			), N'[]') AS OpportunitiesJson
 	FROM @Claimed AS claimed
@@ -1668,7 +1867,8 @@ PRINT N'Creating Procedure [dbo].[usp_Assistant_SearchOpportunities]...';
 
 GO
 CREATE PROCEDURE [dbo].[usp_Assistant_SearchOpportunities]
-	@CompanyId UNIQUEIDENTIFIER,
+	@CompanyId UNIQUEIDENTIFIER = NULL,
+	@CompanyProfileId UNIQUEIDENTIFIER = NULL,
 	@Query NVARCHAR(400) = NULL,
 	@Recommendation NVARCHAR(50) = NULL,
 	@Limit INT = 20
@@ -1678,6 +1878,19 @@ BEGIN
 
 	IF @Limit < 1 OR @Limit > 30
 		THROW 50060, 'Limit must be between 1 and 30.', 1;
+
+	IF @CompanyId IS NULL AND @CompanyProfileId IS NULL
+		THROW 50094, 'A company or company profile context is required.', 1;
+
+	IF @CompanyProfileId IS NOT NULL
+	   AND NOT EXISTS
+	   (
+			SELECT 1
+			FROM dbo.CompanyProfiles AS companyProfile
+			WHERE companyProfile.Id = @CompanyProfileId
+			  AND (companyProfile.AICompanyProfileId = @CompanyId OR @CompanyId IS NULL)
+	   )
+		THROW 50095, 'The company profile context is invalid.', 1;
 
 	SELECT COALESCE
 	(
@@ -1701,18 +1914,79 @@ BEGIN
 			score.Recommendation,
 			CASE WHEN ISJSON(score.ReasoningJson) = 1 THEN JSON_QUERY(score.ReasoningJson) ELSE N'{}' END AS ScoreReasoning,
 			opportunity.LastSyncedUtc AS SourceLastSyncedUtc
-		FROM dbo.AIOpportunityScores AS score
-		INNER JOIN dbo.AICompanyProfiles AS company ON company.CompanyId = score.CompanyId
-		INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = score.OpportunityId
+		FROM dbo.Opportunities AS opportunity
 		INNER JOIN dbo.AIOpportunityProfiles AS profile ON profile.OpportunityId = opportunity.Id
-		WHERE score.CompanyId = @CompanyId
-		  AND (score.CompanyProfileGeneratedUtc = company.LastGeneratedUtc
-			OR (score.CompanyProfileGeneratedUtc IS NULL AND company.LastGeneratedUtc IS NULL))
-		  AND (score.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
-			OR (score.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL))
-		  AND (score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
-			OR (score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL))
-		  AND (opportunity.LastSyncedUtc IS NULL OR profile.GeneratedUtc >= opportunity.LastSyncedUtc)
+		CROSS APPLY
+		(
+			SELECT
+				profileScore.Score,
+				profileScore.Recommendation,
+				profileScore.ReasoningJson
+			FROM dbo.CompanyProfileOpportunityScores AS profileScore
+			INNER JOIN dbo.CompanyProfiles AS userCompany
+				ON userCompany.Id = @CompanyProfileId
+			LEFT JOIN dbo.AICompanyProfiles AS governmentCompany
+				ON governmentCompany.CompanyId = userCompany.AICompanyProfileId
+			WHERE @CompanyProfileId IS NOT NULL
+			  AND NULLIF(LTRIM(RTRIM(userCompany.Capabilities)), N'') IS NOT NULL
+			  AND profileScore.CompanyProfileId = userCompany.Id
+			  AND profileScore.OpportunityId = opportunity.Id
+			  AND profileScore.CompanyProfileUpdatedAt = userCompany.UpdatedAt
+			  AND
+			  (
+				(profileScore.GovernmentProfileGeneratedUtc IS NULL AND governmentCompany.LastGeneratedUtc IS NULL)
+				OR profileScore.GovernmentProfileGeneratedUtc = governmentCompany.LastGeneratedUtc
+			  )
+			  AND
+			  (
+				(profileScore.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL)
+				OR profileScore.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
+			  )
+			  AND
+			  (
+				(profileScore.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+				OR profileScore.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+			  )
+			UNION ALL
+			SELECT
+				sharedScore.Score,
+				sharedScore.Recommendation,
+				sharedScore.ReasoningJson
+			FROM dbo.AIOpportunityScores AS sharedScore
+			INNER JOIN dbo.AICompanyProfiles AS governmentCompany
+				ON governmentCompany.CompanyId = sharedScore.CompanyId
+			WHERE @CompanyId IS NOT NULL
+			  AND
+			  (
+				@CompanyProfileId IS NULL
+				OR EXISTS
+				(
+					SELECT 1
+					FROM dbo.CompanyProfiles AS userCompany
+					WHERE userCompany.Id = @CompanyProfileId
+					  AND NULLIF(LTRIM(RTRIM(userCompany.Capabilities)), N'') IS NULL
+					  AND userCompany.AICompanyProfileId = @CompanyId
+				)
+			  )
+			  AND sharedScore.CompanyId = @CompanyId
+			  AND sharedScore.OpportunityId = opportunity.Id
+			  AND
+			  (
+				(sharedScore.CompanyProfileGeneratedUtc IS NULL AND governmentCompany.LastGeneratedUtc IS NULL)
+				OR sharedScore.CompanyProfileGeneratedUtc = governmentCompany.LastGeneratedUtc
+			  )
+			  AND
+			  (
+				(sharedScore.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL)
+				OR sharedScore.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
+			  )
+			  AND
+			  (
+				(sharedScore.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+				OR sharedScore.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+			  )
+		) AS score
+		WHERE (opportunity.LastSyncedUtc IS NULL OR profile.GeneratedUtc >= opportunity.LastSyncedUtc)
 		  AND (@Recommendation IS NULL OR score.Recommendation = @Recommendation)
 		  AND
 		  (
@@ -1746,6 +2020,87 @@ BEGIN
 	SET NOCOUNT ON;
 	INSERT dbo.SpendingAwardRecipientLocations (Id, RecipientId, Address1, Address2, City, StateCode, ZipCode, Country)
 	VALUES (NEWID(), @RecipientId, @Address1, @Address2, @City, @StateCode, @ZipCode, @Country);
+END;
+GO
+PRINT N'Creating Procedure [dbo].[usp_CompanyProfileOpportunityScore_GetPending]...';
+
+
+GO
+CREATE PROCEDURE [dbo].[usp_CompanyProfileOpportunityScore_GetPending]
+	@AfterCompanyProfileId UNIQUEIDENTIFIER = NULL,
+	@AfterOpportunityId UNIQUEIDENTIFIER = NULL,
+	@BatchSize INT = 25
+AS
+BEGIN
+	SET NOCOUNT ON;
+
+	IF @BatchSize < 1 OR @BatchSize > 500
+		THROW 50093, 'BatchSize must be between 1 and 500.', 1;
+
+	SELECT TOP (@BatchSize)
+		companyProfile.Id AS CompanyProfileId,
+		companyProfile.CompanyName,
+		companyProfile.Description AS CompanyDescription,
+		companyProfile.Capabilities AS DeclaredCapabilities,
+		companyProfile.PrimaryNAICS,
+		governmentProfile.ExecutiveSummary AS GovernmentExecutiveSummary,
+		governmentProfile.CoreCapabilitiesJson AS GovernmentCoreCapabilitiesJson,
+		governmentProfile.IndustryKeywordsJson AS GovernmentIndustryKeywordsJson,
+		governmentProfile.PreferredAgenciesJson AS GovernmentPreferredAgenciesJson,
+		governmentProfile.PreferredNAICSJson AS GovernmentPreferredNAICSJson,
+		governmentProfile.SourceAwardCount AS GovernmentSourceAwardCount,
+		companyProfile.UpdatedAt AS CompanyProfileUpdatedAt,
+		governmentProfile.LastGeneratedUtc AS GovernmentProfileGeneratedUtc,
+		opportunity.Id AS OpportunityId,
+		opportunity.NoticeId,
+		opportunity.Title,
+		opportunity.Agency,
+		opportunity.NaicsCode,
+		opportunity.SetAsideCode,
+		opportunity.ResponseDeadline,
+		opportunityProfile.Summary AS OpportunitySummary,
+		opportunityProfile.KeywordsJson,
+		opportunityProfile.RequiredCapabilitiesJson,
+		opportunityProfile.RecommendedBusinessTypesJson,
+		opportunityProfile.ComplexityScore,
+		opportunityProfile.EstimatedContractSizeCategory,
+		opportunityProfile.GeneratedUtc AS OpportunityProfileGeneratedUtc,
+		opportunity.LastSyncedUtc AS OpportunityLastSyncedUtc
+	FROM dbo.CompanyProfiles AS companyProfile
+	LEFT JOIN dbo.AICompanyProfiles AS governmentProfile
+		ON governmentProfile.CompanyId = companyProfile.AICompanyProfileId
+	CROSS JOIN dbo.Opportunities AS opportunity
+	INNER JOIN dbo.AIOpportunityProfiles AS opportunityProfile
+		ON opportunityProfile.OpportunityId = opportunity.Id
+	WHERE NULLIF(LTRIM(RTRIM(companyProfile.Capabilities)), N'') IS NOT NULL
+	  AND (@AfterCompanyProfileId IS NULL
+		OR companyProfile.Id > @AfterCompanyProfileId
+		OR (companyProfile.Id = @AfterCompanyProfileId AND opportunity.Id > @AfterOpportunityId))
+	  AND (opportunity.LastSyncedUtc IS NULL OR opportunityProfile.GeneratedUtc >= opportunity.LastSyncedUtc)
+	  AND NOT EXISTS
+	  (
+		SELECT 1
+		FROM dbo.CompanyProfileOpportunityScores AS score
+		WHERE score.CompanyProfileId = companyProfile.Id
+		  AND score.OpportunityId = opportunity.Id
+		  AND score.CompanyProfileUpdatedAt = companyProfile.UpdatedAt
+		  AND
+		  (
+			(score.GovernmentProfileGeneratedUtc IS NULL AND governmentProfile.LastGeneratedUtc IS NULL)
+			OR score.GovernmentProfileGeneratedUtc = governmentProfile.LastGeneratedUtc
+		  )
+		  AND
+		  (
+			(score.OpportunityProfileGeneratedUtc IS NULL AND opportunityProfile.GeneratedUtc IS NULL)
+			OR score.OpportunityProfileGeneratedUtc = opportunityProfile.GeneratedUtc
+		  )
+		  AND
+		  (
+			(score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+			OR score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+		  )
+	  )
+	ORDER BY companyProfile.Id, opportunity.Id;
 END;
 GO
 PRINT N'Creating Procedure [dbo].[usp_AIOpportunityScore_GetPending]...';
@@ -1840,11 +2195,25 @@ PRINT N'Creating Procedure [dbo].[usp_Assistant_GetOpportunityDetails]...';
 
 GO
 CREATE PROCEDURE [dbo].[usp_Assistant_GetOpportunityDetails]
-	@CompanyId UNIQUEIDENTIFIER,
-	@OpportunityId UNIQUEIDENTIFIER
+	@OpportunityId UNIQUEIDENTIFIER,
+	@CompanyId UNIQUEIDENTIFIER = NULL,
+	@CompanyProfileId UNIQUEIDENTIFIER = NULL
 AS
 BEGIN
 	SET NOCOUNT ON;
+
+	IF @CompanyId IS NULL AND @CompanyProfileId IS NULL
+		THROW 50094, 'A company or company profile context is required.', 1;
+
+	IF @CompanyProfileId IS NOT NULL
+	   AND NOT EXISTS
+	   (
+			SELECT 1
+			FROM dbo.CompanyProfiles AS companyProfile
+			WHERE companyProfile.Id = @CompanyProfileId
+			  AND (companyProfile.AICompanyProfileId = @CompanyId OR @CompanyId IS NULL)
+	   )
+		THROW 50095, 'The company profile context is invalid.', 1;
 
 	SELECT COALESCE(
 	(
@@ -1873,18 +2242,81 @@ BEGIN
 			score.Recommendation,
 			CASE WHEN ISJSON(score.ReasoningJson) = 1 THEN JSON_QUERY(score.ReasoningJson) ELSE N'{}' END AS ScoreReasoning,
 			score.CreatedUtc AS ScoreGeneratedUtc
-		FROM dbo.AIOpportunityScores AS score
-		INNER JOIN dbo.AICompanyProfiles AS company ON company.CompanyId = score.CompanyId
-		INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = score.OpportunityId
+		FROM dbo.Opportunities AS opportunity
 		INNER JOIN dbo.AIOpportunityProfiles AS profile ON profile.OpportunityId = opportunity.Id
-		WHERE score.CompanyId = @CompanyId
-		  AND opportunity.Id = @OpportunityId
-		  AND (score.CompanyProfileGeneratedUtc = company.LastGeneratedUtc
-			OR (score.CompanyProfileGeneratedUtc IS NULL AND company.LastGeneratedUtc IS NULL))
-		  AND (score.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
-			OR (score.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL))
-		  AND (score.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
-			OR (score.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL))
+		CROSS APPLY
+		(
+			SELECT
+				profileScore.Score,
+				profileScore.Recommendation,
+				profileScore.ReasoningJson,
+				profileScore.CreatedUtc
+			FROM dbo.CompanyProfileOpportunityScores AS profileScore
+			INNER JOIN dbo.CompanyProfiles AS userCompany
+				ON userCompany.Id = @CompanyProfileId
+			LEFT JOIN dbo.AICompanyProfiles AS governmentCompany
+				ON governmentCompany.CompanyId = userCompany.AICompanyProfileId
+			WHERE @CompanyProfileId IS NOT NULL
+			  AND NULLIF(LTRIM(RTRIM(userCompany.Capabilities)), N'') IS NOT NULL
+			  AND profileScore.CompanyProfileId = userCompany.Id
+			  AND profileScore.OpportunityId = opportunity.Id
+			  AND profileScore.CompanyProfileUpdatedAt = userCompany.UpdatedAt
+			  AND
+			  (
+				(profileScore.GovernmentProfileGeneratedUtc IS NULL AND governmentCompany.LastGeneratedUtc IS NULL)
+				OR profileScore.GovernmentProfileGeneratedUtc = governmentCompany.LastGeneratedUtc
+			  )
+			  AND
+			  (
+				(profileScore.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL)
+				OR profileScore.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
+			  )
+			  AND
+			  (
+				(profileScore.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+				OR profileScore.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+			  )
+			UNION ALL
+			SELECT
+				sharedScore.Score,
+				sharedScore.Recommendation,
+				sharedScore.ReasoningJson,
+				sharedScore.CreatedUtc
+			FROM dbo.AIOpportunityScores AS sharedScore
+			INNER JOIN dbo.AICompanyProfiles AS governmentCompany
+				ON governmentCompany.CompanyId = sharedScore.CompanyId
+			WHERE @CompanyId IS NOT NULL
+			  AND
+			  (
+				@CompanyProfileId IS NULL
+				OR EXISTS
+				(
+					SELECT 1
+					FROM dbo.CompanyProfiles AS userCompany
+					WHERE userCompany.Id = @CompanyProfileId
+					  AND NULLIF(LTRIM(RTRIM(userCompany.Capabilities)), N'') IS NULL
+					  AND userCompany.AICompanyProfileId = @CompanyId
+				)
+			  )
+			  AND sharedScore.CompanyId = @CompanyId
+			  AND sharedScore.OpportunityId = opportunity.Id
+			  AND
+			  (
+				(sharedScore.CompanyProfileGeneratedUtc IS NULL AND governmentCompany.LastGeneratedUtc IS NULL)
+				OR sharedScore.CompanyProfileGeneratedUtc = governmentCompany.LastGeneratedUtc
+			  )
+			  AND
+			  (
+				(sharedScore.OpportunityProfileGeneratedUtc IS NULL AND profile.GeneratedUtc IS NULL)
+				OR sharedScore.OpportunityProfileGeneratedUtc = profile.GeneratedUtc
+			  )
+			  AND
+			  (
+				(sharedScore.OpportunityLastSyncedUtc IS NULL AND opportunity.LastSyncedUtc IS NULL)
+				OR sharedScore.OpportunityLastSyncedUtc = opportunity.LastSyncedUtc
+			  )
+		) AS score
+		WHERE opportunity.Id = @OpportunityId
 		  AND (opportunity.LastSyncedUtc IS NULL OR profile.GeneratedUtc >= opportunity.LastSyncedUtc)
 		FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
 	), N'null') AS JsonResult;
@@ -3481,9 +3913,6 @@ BEGIN
 	IF ISJSON(@TopAgenciesJson) <> 1 OR LEFT(LTRIM(@TopAgenciesJson), 1) <> '['
 		THROW 50023, 'TopAgenciesJson must be a JSON array.', 1;
 
-	IF @TotalObservedAwards < 0
-		THROW 50024, 'TotalObservedAwards cannot be negative.', 1;
-
 	DECLARE @CurrentSourceLastSyncedUtc DATETIME2;
 	DECLARE @HasAwards BIT = 0;
 
@@ -3860,6 +4289,44 @@ BEGIN
 			LastGeneratedUtc
 		FROM dbo.AICompanyProfiles
 		WHERE CompanyId = @CompanyId
+		FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
+	) AS JsonResult;
+END;
+GO
+PRINT N'Creating Procedure [dbo].[usp_Assistant_GetUserCompanyProfile]...';
+
+
+GO
+CREATE PROCEDURE [dbo].[usp_Assistant_GetUserCompanyProfile]
+	@CompanyProfileId UNIQUEIDENTIFIER
+AS
+BEGIN
+	SET NOCOUNT ON;
+
+	SELECT
+	(
+		SELECT TOP (1)
+			companyProfile.Id AS CompanyProfileId,
+			companyProfile.CompanyName,
+			companyProfile.Description AS CompanyDescription,
+			companyProfile.Capabilities AS DeclaredCapabilities,
+			companyProfile.PrimaryNAICS,
+			governmentProfile.CompanyUEI AS GovernmentCompanyUEI,
+			LEFT(governmentProfile.ExecutiveSummary, 4000) AS GovernmentExecutiveSummary,
+			CASE WHEN ISJSON(governmentProfile.CoreCapabilitiesJson) = 1
+				THEN JSON_QUERY(governmentProfile.CoreCapabilitiesJson) ELSE N'[]' END AS GovernmentCoreCapabilities,
+			CASE WHEN ISJSON(governmentProfile.IndustryKeywordsJson) = 1
+				THEN JSON_QUERY(governmentProfile.IndustryKeywordsJson) ELSE N'[]' END AS GovernmentIndustryKeywords,
+			CASE WHEN ISJSON(governmentProfile.PreferredAgenciesJson) = 1
+				THEN JSON_QUERY(governmentProfile.PreferredAgenciesJson) ELSE N'[]' END AS GovernmentPreferredAgencies,
+			CASE WHEN ISJSON(governmentProfile.PreferredNAICSJson) = 1
+				THEN JSON_QUERY(governmentProfile.PreferredNAICSJson) ELSE N'[]' END AS GovernmentPreferredNAICS,
+			governmentProfile.SourceAwardCount AS GovernmentSourceAwardCount,
+			governmentProfile.LastGeneratedUtc AS GovernmentProfileGeneratedUtc
+		FROM dbo.CompanyProfiles AS companyProfile
+		LEFT JOIN dbo.AICompanyProfiles AS governmentProfile
+			ON governmentProfile.CompanyId = companyProfile.AICompanyProfileId
+		WHERE companyProfile.Id = @CompanyProfileId
 		FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
 	) AS JsonResult;
 END;

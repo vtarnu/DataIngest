@@ -29,24 +29,47 @@ public sealed class AssistantDataRepository(
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetCompanyProfile", cancellationToken,
             command => command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId }));
 
+    public Task<string> GetUserCompanyProfileAsync(Guid companyProfileId, CancellationToken cancellationToken) =>
+        ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetUserCompanyProfile", cancellationToken,
+            command => command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId }));
+
     public Task<string> SearchOpportunitiesAsync(
-        Guid companyId,
+        Guid? companyId,
+        Guid? companyProfileId,
         string? query,
         string? recommendation,
         int limit,
         CancellationToken cancellationToken) =>
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchOpportunities", cancellationToken, command =>
         {
-            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier)
+            {
+                Value = companyId is { } id ? id : DBNull.Value
+            });
+            command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier)
+            {
+                Value = companyProfileId is { } profileId ? profileId : DBNull.Value
+            });
             command.Parameters.Add(new SqlParameter("@Query", SqlDbType.NVarChar, 400) { Value = (object?)query ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Recommendation", SqlDbType.NVarChar, 50) { Value = (object?)recommendation ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
         });
 
-    public Task<string> GetOpportunityDetailsAsync(Guid companyId, Guid opportunityId, CancellationToken cancellationToken) =>
+    public Task<string> GetOpportunityDetailsAsync(
+        Guid? companyId,
+        Guid? companyProfileId,
+        Guid opportunityId,
+        CancellationToken cancellationToken) =>
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetOpportunityDetails", cancellationToken, command =>
         {
-            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier)
+            {
+                Value = companyId is { } id ? id : DBNull.Value
+            });
+            command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier)
+            {
+                Value = companyProfileId is { } profileId ? profileId : DBNull.Value
+            });
             command.Parameters.Add(new SqlParameter("@OpportunityId", SqlDbType.UniqueIdentifier) { Value = opportunityId });
         });
 

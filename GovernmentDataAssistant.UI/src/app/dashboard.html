@@ -83,7 +83,7 @@
       <p class="notice notice-error" role="alert">{{ errorMessage }}</p>
     }
 
-    <div class="workspace-grid" [class.workspace-grid--single]="!selectedProfile?.aiCompanyProfileId">
+    <div class="workspace-grid" [class.workspace-grid--single]="!selectedProfile?.aiCompanyProfileId && !selectedProfile?.capabilities?.trim()">
       <section class="panel profile-panel">
         <div class="panel-heading">
           <div>
@@ -155,6 +155,9 @@
               }
               @if (profile.primaryNAICS) {
                 <p><span class="detail-label">Primary NAICS</span> {{ profile.primaryNAICS }}</p>
+              }
+              @if (profile.capabilities) {
+                <p class="profile-description"><span class="detail-label">Capabilities</span> {{ profile.capabilities }}</p>
               }
               @if (profile.samUei) {
                 <p><span class="detail-label">SAM UEI</span> {{ profile.samUei }}</p>
@@ -277,7 +280,7 @@
             <div class="answer-box" aria-live="polite"><h3>Answer</h3><p>{{ answer }}</p></div>
           }
         </section>
-      } @else if (selectedProfile?.aiCompanyProfileId) {
+      } @else if (selectedProfile?.aiCompanyProfileId || selectedProfile?.capabilities?.trim()) {
         <section class="panel assistant-panel">
           <div class="panel-heading">
             <div>

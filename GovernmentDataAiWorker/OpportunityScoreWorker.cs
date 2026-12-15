@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityScores;
 using GovernmentDataAiWorker.Services;
@@ -83,6 +84,17 @@ public sealed class OpportunityScoreWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (SqlException exception) when (exception.Number == 50047)
+                {
+                    logger.LogInformation(
+                        "Company profile changed while scoring company {CompanyId} and opportunity {OpportunityId}; discarding the current batch and retrying with fresh profile data.",
+                        input.CompanyId,
+                        input.OpportunityId);
+                    afterCompanyId = null;
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (Exception exception)
                 {

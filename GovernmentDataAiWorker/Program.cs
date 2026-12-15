@@ -51,6 +51,7 @@ builder.Services.AddHostedService<CompetitorProfileWorker>();
 builder.Services.AddHostedService<AgencyRecommendationWorker>();
 builder.Services.AddHostedService<CompanyProfileWorker>();
 builder.Services.AddHostedService<OpportunityScoreWorker>();
+builder.Services.AddHostedService<CompanyProfileOpportunityScoreWorker>();
 
 var app = builder.Build();
 app.MapHealthChecks("/health");
