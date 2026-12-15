@@ -28,6 +28,12 @@ export interface UserSummary {
   isAdmin: boolean;
 }
 
+export interface UpdateIdentityProfileRequest {
+  displayName: string;
+  givenName: string;
+  surname: string;
+}
+
 export interface AdminCompanySummary {
   id: string;
   uei: string | null;

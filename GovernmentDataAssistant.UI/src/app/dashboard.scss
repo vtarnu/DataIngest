@@ -310,6 +310,7 @@ a:focus-visible {
 
 .create-profile form,
 .profile-edit-form,
+.account-name-form,
 .assistant-panel form {
   display: grid;
   gap: 1rem;
@@ -318,6 +319,7 @@ a:focus-visible {
 
 .create-profile label,
 .profile-edit-form label,
+.account-name-form label,
 .assistant-panel label {
   color: #274c68;
   display: grid;

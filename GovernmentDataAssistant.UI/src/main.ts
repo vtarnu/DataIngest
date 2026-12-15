@@ -24,13 +24,22 @@ function isRuntimeConfig(value: unknown): value is RuntimeConfig {
   }
 
   const config = value as Partial<RuntimeConfig>;
-  const { apiBaseUrl, identityClientId, authority, apiScope, contactEmail, companyWebsite } = config;
+  const {
+    apiBaseUrl,
+    identityClientId,
+    authority,
+    apiScope,
+    graphUserReadWriteScope,
+    contactEmail,
+    companyWebsite,
+  } = config;
   if ([apiBaseUrl, identityClientId, authority, apiScope]
     .some(field => typeof field !== 'string' || field.trim().length === 0)) {
     return false;
   }
 
   if (typeof apiBaseUrl !== 'string' || typeof authority !== 'string'
+    || (graphUserReadWriteScope !== undefined && typeof graphUserReadWriteScope !== 'string')
     || (contactEmail !== undefined && typeof contactEmail !== 'string')
     || (companyWebsite !== undefined && typeof companyWebsite !== 'string')) {
     return false;

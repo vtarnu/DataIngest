@@ -5,6 +5,8 @@ namespace GovernmentDataAssistant.Api.Data;
 
 internal static class DatabaseOperationLog
 {
+    private const int MaxConnectionOpenAttempts = 3;
+
     public static async Task<T> ExecuteAsync<T>(
         ILogger logger,
         SqlCommand command,
@@ -20,7 +22,28 @@ internal static class DatabaseOperationLog
         {
             var connection = command.Connection
                 ?? throw new InvalidOperationException("The database command has no connection.");
-            await connection.OpenAsync(cancellationToken);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await connection.OpenAsync(cancellationToken);
+                    break;
+                }
+                catch (SqlException exception) when (exception.IsTransient && attempt < MaxConnectionOpenAttempts)
+                {
+                    var retryDelay = TimeSpan.FromSeconds(attempt);
+                    logger.LogWarning(
+                        exception,
+                        "Transient database connection failure {SqlErrorNumber} opening {StoredProcedure}; retrying in {RetryDelayMilliseconds} ms (attempt {Attempt} of {MaxAttempts}).",
+                        exception.Number,
+                        storedProcedure,
+                        retryDelay.TotalMilliseconds,
+                        attempt,
+                        MaxConnectionOpenAttempts);
+                    await Task.Delay(retryDelay, cancellationToken);
+                }
+            }
+
             var result = await execute(command, cancellationToken);
             var resultCount = getResultCount?.Invoke(result);
             if (resultCount is { } count)

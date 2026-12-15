@@ -5,7 +5,8 @@
   </a>
   @if (account) {
     <div class="account-actions">
-      <span class="account-email">{{ user?.email || account.username }}</span>
+      <span class="account-email">{{ accountLabel }}</span>
+      <button class="button button-quiet" type="button" [disabled]="isUpdatingAccountName" (click)="startAccountNameEdit()">Edit name</button>
       <button class="button button-quiet" type="button" (click)="signOut()">Sign out</button>
     </div>
   }
@@ -36,10 +37,44 @@
     <section class="page-heading">
       <div>
         <p class="eyebrow">Your workspace</p>
-        <h1>Welcome{{ user?.email ? ', ' + user?.email : '' }}</h1>
+        <h1>Welcome{{ accountLabel ? ', ' + accountLabel : '' }}</h1>
         <p>Manage your business profile and stay on top of AI-matched opportunities.</p>
       </div>
     </section>
+
+    @if (isEditingAccountName) {
+      <section class="panel account-name-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Account profile</p>
+            <h2>Edit your name</h2>
+          </div>
+        </div>
+        <p class="small-copy">This updates your name on your Microsoft Entra External ID account.</p>
+        <form class="account-name-form" #accountNameFormElement="ngForm" (ngSubmit)="saveAccountName()">
+          <label>
+            Display name <span aria-hidden="true">*</span>
+            <input name="displayName" [(ngModel)]="accountNameForm.displayName" required maxlength="256" autocomplete="name">
+          </label>
+          <label>
+            First name <span aria-hidden="true">*</span>
+            <input name="givenName" [(ngModel)]="accountNameForm.givenName" required maxlength="128" autocomplete="given-name">
+          </label>
+          <label>
+            Last name <span aria-hidden="true">*</span>
+            <input name="surname" [(ngModel)]="accountNameForm.surname" required maxlength="128" autocomplete="family-name">
+          </label>
+          <div class="profile-form-actions">
+            <button class="button button-primary" type="submit" [disabled]="accountNameFormElement.invalid || isUpdatingAccountName">
+              @if (isUpdatingAccountName) { Saving… } @else { Save changes }
+            </button>
+            <button class="button button-quiet" type="button" [disabled]="isUpdatingAccountName" (click)="cancelAccountNameEdit()">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </section>
+    }
 
     @if (message) {
       <p class="notice notice-success" role="status">{{ message }}</p>

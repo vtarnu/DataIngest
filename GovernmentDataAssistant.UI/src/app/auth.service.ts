@@ -11,6 +11,7 @@ import { isIdentityConfigured } from './runtime-config';
 export class AuthService {
   private client?: PublicClientApplication;
   private initialization?: Promise<void>;
+  private idTokenHint?: string;
 
   get account(): AccountInfo | null {
     return this.client?.getActiveAccount() ?? null;
@@ -54,6 +55,7 @@ export class AuthService {
     if (this.client && this.account) {
       await this.client.logoutRedirect({
         account: this.account,
+        idTokenHint: this.idTokenHint,
         postLogoutRedirectUri: window.location.origin,
       });
     }
@@ -71,6 +73,9 @@ export class AuthService {
         account,
         scopes: [window.governmentDataAssistantConfig.apiScope],
       });
+      if (result.idToken) {
+        this.idTokenHint = result.idToken;
+      }
       return result.accessToken;
     } catch (error) {
       if (error instanceof InteractionRequiredAuthError) {
@@ -79,6 +84,37 @@ export class AuthService {
           scopes: [window.governmentDataAssistantConfig.apiScope],
         });
         throw new Error('Additional sign-in is required. Complete the identity-provider prompt and try again.');
+      }
+
+      throw error;
+    }
+  }
+
+  async getGraphAccessToken(account: AccountInfo): Promise<string> {
+    await this.initialize();
+    const config = window.governmentDataAssistantConfig;
+    const scope = config.graphUserReadWriteScope?.trim();
+    if (!scope) {
+      throw new Error('Configure the Microsoft Graph User.ReadWrite delegated scope to edit your account name.');
+    }
+
+    if (!this.client) {
+      throw new Error('Sign in before editing your account name.');
+    }
+
+    this.client.setActiveAccount(account);
+    try {
+      const result = await this.client.acquireTokenSilent({ account, scopes: [scope] });
+      if (result.idToken) {
+        this.idTokenHint = result.idToken;
+      }
+      return result.accessToken;
+    } catch (error) {
+      if (error instanceof InteractionRequiredAuthError) {
+        throw new Error(
+          'Microsoft Graph User.ReadWrite must be consented for this app before your name can be updated silently. Ask an Entra administrator to grant consent, then sign out and back in.',
+          { cause: error },
+        );
       }
 
       throw error;
@@ -108,6 +144,9 @@ export class AuthService {
     await this.client.initialize();
     const result = await this.client.handleRedirectPromise();
     if (result?.account) {
+      if (result.idToken) {
+        this.idTokenHint = result.idToken;
+      }
       this.client.setActiveAccount(result.account);
       return;
     }

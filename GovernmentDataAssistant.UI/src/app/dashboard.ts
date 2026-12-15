@@ -5,11 +5,13 @@ import { FormsModule } from '@angular/forms';
 import { AccountInfo } from '@azure/msal-browser';
 import { AssistantApiService } from './assistant-api.service';
 import { AuthService } from './auth.service';
+import { IdentityProfileService } from './identity-profile.service';
 import {
   AdminCompanySummary,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
+  UpdateIdentityProfileRequest,
   UpdateCompanyProfileRequest,
   UserSummary,
 } from './models';
@@ -22,6 +24,9 @@ import {
 })
 export class Dashboard implements OnInit {
   account: AccountInfo | null = null;
+  accountNameOverride: string | null = null;
+  accountSurnameOverride: string | null = null;
+  accountDisplayNameOverride: string | null = null;
   user: UserSummary | null = null;
   adminCompanies: AdminCompanySummary[] = [];
   adminCompanySearch = '';
@@ -30,6 +35,7 @@ export class Dashboard implements OnInit {
   subscription: EmailSubscription | null = null;
   profileForm: CreateCompanyProfileRequest = this.emptyProfileForm();
   editProfileForm: UpdateCompanyProfileRequest = this.emptyProfileForm();
+  accountNameForm: UpdateIdentityProfileRequest = { displayName: '', givenName: '', surname: '' };
   question = '';
   answer = '';
   message = '';
@@ -38,6 +44,8 @@ export class Dashboard implements OnInit {
   isSavingProfile = false;
   isEditingProfile = false;
   isUpdatingProfile = false;
+  isEditingAccountName = false;
+  isUpdatingAccountName = false;
   isUpdatingSubscription = false;
   isCheckingAssistantStatus = false;
   isAsking = false;
@@ -45,11 +53,37 @@ export class Dashboard implements OnInit {
   constructor(
     readonly auth: AuthService,
     private readonly api: AssistantApiService,
+    private readonly identityProfile: IdentityProfileService,
     private readonly changeDetector: ChangeDetectorRef,
   ) {}
 
   get identityConfigured(): boolean {
     return this.auth.isConfigured;
+  }
+
+  get accountLabel(): string | null {
+    const claims = this.account?.idTokenClaims;
+    const displayName = this.accountDisplayNameOverride
+      || (typeof claims?.['name'] === 'string' ? claims['name'] : '')
+      || this.account?.name
+      || '';
+    if (displayName.trim()) {
+      return displayName.trim();
+    }
+
+    const givenName = this.accountNameOverride
+      || (typeof claims?.['given_name'] === 'string' ? claims['given_name'] : '');
+    if (givenName.trim()) {
+      return givenName.trim();
+    }
+
+    const surname = this.accountSurnameOverride
+      || (typeof claims?.['family_name'] === 'string' ? claims['family_name'] : '');
+    if (surname.trim()) {
+      return surname.trim();
+    }
+
+    return this.user?.email ?? this.account?.username ?? null;
   }
 
   get profiles(): CompanyProfile[] {
@@ -104,6 +138,67 @@ export class Dashboard implements OnInit {
     } catch (error) {
       this.errorMessage = this.describeError(error);
     } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  startAccountNameEdit(): void {
+    const claims = this.account?.idTokenClaims;
+    const fullName = this.account?.name?.trim().split(/\s+/) ?? [];
+    const claimValue = (claim: string): string => {
+      const value = claims?.[claim];
+      return typeof value === 'string' ? value.trim() : '';
+    };
+
+    this.accountNameForm = {
+      displayName: this.accountDisplayNameOverride || claimValue('name') || this.account?.name?.trim() || '',
+      givenName: this.accountNameOverride || claimValue('given_name') || fullName[0] || '',
+      surname: this.accountSurnameOverride || claimValue('family_name') || fullName.slice(1).join(' '),
+    };
+    this.message = '';
+    this.errorMessage = '';
+    this.isEditingAccountName = true;
+  }
+
+  cancelAccountNameEdit(): void {
+    this.isEditingAccountName = false;
+    this.accountNameForm = { displayName: '', givenName: '', surname: '' };
+    this.errorMessage = '';
+  }
+
+  async saveAccountName(): Promise<void> {
+    const request = {
+      displayName: this.accountNameForm.displayName.trim(),
+      givenName: this.accountNameForm.givenName.trim(),
+      surname: this.accountNameForm.surname.trim(),
+    };
+    if (!request.displayName || !request.givenName || !request.surname) {
+      this.errorMessage = 'Enter your display name, first name, and last name.';
+      return;
+    }
+    if (request.displayName.length > 256 || `${request.givenName} ${request.surname}`.length > 256) {
+      this.errorMessage = 'The display name and combined first and last name must each be 256 characters or fewer.';
+      return;
+    }
+
+    this.isUpdatingAccountName = true;
+    this.message = '';
+    this.errorMessage = '';
+    try {
+      if (!this.account) {
+        throw new Error('Sign in before editing your account name.');
+      }
+
+      await this.identityProfile.updateName(request, this.account);
+      this.accountDisplayNameOverride = request.displayName;
+      this.accountNameOverride = request.givenName;
+      this.accountSurnameOverride = request.surname;
+      this.isEditingAccountName = false;
+      this.message = 'Your Entra profile name was updated. Sign in again to refresh the name in your identity token.';
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.isUpdatingAccountName = false;
       this.changeDetector.markForCheck();
     }
   }
@@ -334,7 +429,7 @@ export class Dashboard implements OnInit {
 
   private describeError(error: unknown): string {
     if (error instanceof HttpErrorResponse) {
-      const detail = error.error?.detail ?? error.error?.title;
+      const detail = error.error?.detail ?? error.error?.title ?? error.error?.error?.message;
       if (typeof detail === 'string') {
         return detail;
       }

@@ -3,6 +3,7 @@ export interface RuntimeConfig {
   identityClientId: string;
   authority: string;
   apiScope: string;
+  graphUserReadWriteScope?: string;
   contactEmail?: string;
   companyWebsite?: string;
 }
