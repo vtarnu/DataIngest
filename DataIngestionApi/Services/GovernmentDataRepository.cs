@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using DataIngestionApi.Models;
 using Microsoft.Data.SqlClient;
@@ -20,6 +22,99 @@ public sealed class GovernmentDataRepository(
         command.Parameters.AddWithValue("@SourceName", sourceName);
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is DateTime value ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : null;
+    }
+
+    public async Task<DateTime> GetDatabaseUtcNowAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT SYSUTCDATETIME();";
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is DateTime value
+            ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            : throw new InvalidOperationException("The database did not return its current UTC time.");
+    }
+
+    public async Task<bool> SaveGrantOpportunityHitAsync(
+        GrantsGovOpportunityHit hit,
+        string searchJson,
+        string searchContentHash,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = System.Data.CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_GrantOpportunity_ScheduledUpsert";
+        command.CommandTimeout = 60;
+        command.Parameters.AddWithValue("@OpportunityId", hit.Id);
+        command.Parameters.AddWithValue("@NoticeId", $"GRANTS_GOV:{hit.Id}");
+        command.Parameters.AddWithValue("@OpportunityNumber", (object?)hit.Number ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Title", (object?)hit.Title ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Agency", (object?)hit.AgencyName ?? DBNull.Value);
+        command.Parameters.AddWithValue("@AgencyCode", (object?)hit.AgencyCode ?? DBNull.Value);
+        command.Parameters.AddWithValue("@OpportunityStatus", (object?)hit.OpportunityStatus ?? DBNull.Value);
+        command.Parameters.AddWithValue("@DocumentType", (object?)hit.DocumentType ?? DBNull.Value);
+        command.Parameters.AddWithValue("@OpenDate", ParseDateTime(hit.OpenDate) is { } openDate ? openDate : DBNull.Value);
+        command.Parameters.AddWithValue("@CloseDate", ParseDateTime(hit.CloseDate) is { } closeDate ? closeDate : DBNull.Value);
+        command.Parameters.AddWithValue("@AssistanceListingsJson", JsonSerializer.Serialize(hit.AssistanceListings ?? [], JsonOptions));
+        command.Parameters.AddWithValue("@SearchJson", searchJson);
+        command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is bool shouldFetchDetails
+            ? shouldFetchDetails
+            : throw new InvalidOperationException("The Grants.gov opportunity upsert did not return its detail-fetch state.");
+    }
+
+    public async Task SaveGrantOpportunityDetailsAsync(
+        GrantsGovOpportunityHit hit,
+        JsonElement detail,
+        string searchContentHash,
+        CancellationToken cancellationToken)
+    {
+        var synopsis = GetObject(detail, "synopsis");
+        var applicantTypes = GetJsonProperty(synopsis, "applicantTypes");
+        var fundingInstruments = GetJsonProperty(synopsis, "fundingInstruments");
+        var fundingCategories = GetJsonProperty(synopsis, "fundingActivityCategories");
+        var assistanceListings = GetJsonProperty(detail, "alns");
+        var detailJson = detail.GetRawText();
+        var canonicalDetailJson = CanonicalizeJson(detail);
+        var detailContentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalDetailJson)));
+        var description = GetString(synopsis, "synopsisDesc");
+        var opportunityNumber = GetString(detail, "opportunityNumber") ?? hit.Number;
+
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandType = System.Data.CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_GrantOpportunity_DetailsUpsert";
+        command.CommandTimeout = 60;
+        command.Parameters.AddWithValue("@OpportunityId", hit.Id);
+        command.Parameters.AddWithValue("@OpportunityNumber", (object?)opportunityNumber ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Description", (object?)description ?? DBNull.Value);
+        command.Parameters.AddWithValue("@AwardFloor", ParseGrantAmount(GetString(synopsis, "awardFloor")) is { } floor ? floor : DBNull.Value);
+        command.Parameters.AddWithValue("@AwardCeiling", ParseGrantAmount(GetString(synopsis, "awardCeiling")) is { } ceiling ? ceiling : DBNull.Value);
+        command.Parameters.AddWithValue("@CostSharing", GetBoolean(synopsis, "costSharing") is { } costSharing ? costSharing : DBNull.Value);
+        command.Parameters.AddWithValue("@EligibleApplicantTypesJson", applicantTypes);
+        command.Parameters.AddWithValue("@FundingInstrumentsJson", fundingInstruments);
+        command.Parameters.AddWithValue("@FundingCategoriesJson", fundingCategories);
+        command.Parameters.AddWithValue("@AssistanceListingsJson", assistanceListings);
+        command.Parameters.AddWithValue("@DetailJson", detailJson);
+        command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
+        command.Parameters.AddWithValue("@DetailContentHash", detailContentHash);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task RecordGrantsGovSyncAsync(DateTime syncStartedUtc, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await ExecuteAsync(
+            connection,
+            transaction,
+            "dbo.usp_GrantOpportunity_MarkMissingInactive",
+            cancellationToken,
+            ("@SyncStartedUtc", syncStartedUtc));
+        await RecordSuccessfulSyncAsync(connection, transaction, "GRANTS_GOV_OPPORTUNITIES", cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task SaveScheduledOpportunitiesAsync(
@@ -79,7 +174,12 @@ public sealed class GovernmentDataRepository(
                 ("@StartDate", ParseDateTime(GetString(result, "Start Date") ?? GetString(result, "Period of Performance Start Date"))),
                 ("@EndDate", ParseDateTime(GetString(result, "End Date") ?? GetString(result, "Period of Performance Current End Date"))),
                 ("@NaicsCode", GetString(result, "NAICS") ?? GetString(result, "NAICS Code")),
-                ("@AwardDescription", GetString(result, "Description")));
+                ("@AwardDescription", GetString(result, "Description")),
+                ("@AwardType", GetString(result, "Award Type") ?? GetString(result, "Contract Award Type")),
+                ("@CFDANumber", GetString(result, "CFDA Number")),
+                ("@SAINumber", GetString(result, "SAI Number")),
+                ("@AssistanceListingsJson", GetJsonRaw(result, "Assistance Listings")),
+                ("@PrimaryAssistanceListingJson", GetJsonRaw(result, "primary_assistance_listing")));
             await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAwardRaw_ScheduledUpsert", cancellationToken,
                 ("@AwardId", awardId), ("@GeneratedAwardId", generatedId),
                 ("@JsonPayload", JsonSerializer.Serialize(result, JsonOptions)));
@@ -526,7 +626,11 @@ public sealed class GovernmentDataRepository(
             ("@Covid19Obligations", GetDecimal(result, "COVID-19 Obligations")),
             ("@Covid19Outlays", GetDecimal(result, "COVID-19 Outlays")),
             ("@InfrastructureObligations", GetDecimal(result, "Infrastructure Obligations")),
-            ("@InfrastructureOutlays", GetDecimal(result, "Infrastructure Outlays")));
+            ("@InfrastructureOutlays", GetDecimal(result, "Infrastructure Outlays")),
+            ("@CFDANumber", GetString(result, "CFDA Number")),
+            ("@SAINumber", GetString(result, "SAI Number")),
+            ("@AssistanceListingsJson", GetJsonRaw(result, "Assistance Listings")),
+            ("@PrimaryAssistanceListingJson", GetJsonRaw(result, "primary_assistance_listing")));
         var savedId = await command.ExecuteScalarAsync(cancellationToken);
         return savedId is Guid id ? id : throw new InvalidOperationException("Database did not return the saved spending award id.");
     }
@@ -624,11 +728,85 @@ public sealed class GovernmentDataRepository(
         return values.TryGetValue(key, out var value) ? JsonElementToString(value) : null;
     }
 
+    private static string? GetJsonRaw(IReadOnlyDictionary<string, JsonElement> values, string key) =>
+        values.TryGetValue(key, out var value) && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+            ? value.GetRawText()
+            : null;
+
     private static string? GetString(JsonElement value, string key)
     {
         return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property)
             ? JsonElementToString(property)
             : null;
+    }
+
+    private static string? GetString(JsonElement value) => JsonElementToString(value);
+
+    private static JsonElement GetObject(JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Object
+        && value.TryGetProperty(key, out var property)
+        && property.ValueKind == JsonValueKind.Object
+            ? property
+            : default;
+
+    private static string GetJsonProperty(JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property)
+            ? property.GetRawText()
+            : "[]";
+
+    private static string CanonicalizeJson(JsonElement value)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteCanonicalJson(value, writer);
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static void WriteCanonicalJson(JsonElement value, Utf8JsonWriter writer)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in value.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteCanonicalJson(property.Value, writer);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in value.EnumerateArray())
+                {
+                    WriteCanonicalJson(item, writer);
+                }
+
+                writer.WriteEndArray();
+                break;
+            default:
+                value.WriteTo(writer);
+                break;
+        }
+    }
+
+    private static bool? GetBoolean(JsonElement value, string key)
+    {
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(key, out var property))
+        {
+            return null;
+        }
+
+        return property.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null
+        };
     }
 
     private static bool TryGetObject(IReadOnlyDictionary<string, JsonElement> values, string key, out JsonElement value)
@@ -666,6 +844,9 @@ public sealed class GovernmentDataRepository(
 
     private static decimal? ParseDecimal(string? value) =>
         decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    private static decimal? ParseGrantAmount(string? value) =>
+        decimal.TryParse(value, NumberStyles.Currency, CultureInfo.InvariantCulture, out var result) ? result : null;
 
     private static int? ParseInt(string? value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;

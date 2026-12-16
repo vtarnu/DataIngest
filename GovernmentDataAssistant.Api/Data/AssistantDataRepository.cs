@@ -38,6 +38,7 @@ public sealed class AssistantDataRepository(
         Guid? companyProfileId,
         string? query,
         string? recommendation,
+        string? opportunityKind,
         int limit,
         CancellationToken cancellationToken) =>
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchOpportunities", cancellationToken, command =>
@@ -52,6 +53,7 @@ public sealed class AssistantDataRepository(
             });
             command.Parameters.Add(new SqlParameter("@Query", SqlDbType.NVarChar, 400) { Value = (object?)query ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Recommendation", SqlDbType.NVarChar, 50) { Value = (object?)recommendation ?? DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@OpportunityKind", SqlDbType.NVarChar, 50) { Value = (object?)opportunityKind ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
         });
 

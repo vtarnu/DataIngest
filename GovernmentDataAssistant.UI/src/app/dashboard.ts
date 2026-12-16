@@ -323,10 +323,36 @@ export class Dashboard implements OnInit {
       this.subscription = await this.api.setEmailSubscription(
         this.selectedProfile.id,
         !this.subscription.enabled,
+        this.subscription.includeGrants,
       );
       this.message = this.subscription.enabled
         ? 'Daily opportunity emails are enabled for this company profile.'
         : 'Daily opportunity emails are turned off.';
+    } catch (error) {
+      this.errorMessage = this.describeError(error);
+    } finally {
+      this.isUpdatingSubscription = false;
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  async setGrantDigestPreference(includeGrants: boolean): Promise<void> {
+    if (!this.selectedProfile || !this.subscription) {
+      return;
+    }
+
+    this.isUpdatingSubscription = true;
+    this.message = '';
+    this.errorMessage = '';
+    try {
+      this.subscription = await this.api.setEmailSubscription(
+        this.selectedProfile.id,
+        this.subscription.enabled,
+        includeGrants,
+      );
+      this.message = includeGrants
+        ? 'Grant matches will be included in this company profile’s daily digest.'
+        : 'Grant matches will no longer be included in this company profile’s daily digest.';
     } catch (error) {
       this.errorMessage = this.describeError(error);
     } finally {

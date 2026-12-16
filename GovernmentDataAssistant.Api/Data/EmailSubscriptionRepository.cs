@@ -9,7 +9,7 @@ public sealed class EmailSubscriptionRepository(
     string connectionString,
     ILogger<EmailSubscriptionRepository> logger)
 {
-    public async Task<bool?> GetEnabledAsync(
+    public async Task<EmailSubscriptionPreference?> GetAsync(
         Guid userId,
         Guid companyProfileId,
         CancellationToken cancellationToken)
@@ -22,7 +22,7 @@ public sealed class EmailSubscriptionRepository(
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId });
 
-        return await DatabaseOperationLog.ExecuteAsync<bool?>(
+        return await DatabaseOperationLog.ExecuteAsync<EmailSubscriptionPreference?>(
             logger,
             command,
             cancellationToken,
@@ -34,14 +34,15 @@ public sealed class EmailSubscriptionRepository(
                     return null;
                 }
 
-                return reader.GetBoolean(1);
+                return new EmailSubscriptionPreference(reader.GetBoolean(1), reader.GetBoolean(2));
             });
     }
 
-    public async Task<bool> SetEnabledAsync(
+    public async Task<EmailSubscriptionPreference> SetAsync(
         Guid userId,
         Guid companyProfileId,
         bool enabled,
+        bool? includeGrants,
         CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -52,14 +53,24 @@ public sealed class EmailSubscriptionRepository(
         command.Parameters.Add(new SqlParameter("@UserId", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier) { Value = companyProfileId });
         command.Parameters.Add(new SqlParameter("@IsEnabled", SqlDbType.Bit) { Value = enabled });
-        var result = await DatabaseOperationLog.ExecuteAsync(
+        command.Parameters.Add(new SqlParameter("@IncludeGrants", SqlDbType.Bit)
+        {
+            Value = includeGrants is { } include ? include : DBNull.Value
+        });
+        return await DatabaseOperationLog.ExecuteAsync(
             logger,
             command,
             cancellationToken,
-            static (query, token) => query.ExecuteScalarAsync(token));
-        return result is bool actualEnabled
-            ? actualEnabled
-            : throw new InvalidOperationException("The email subscription procedure did not return its enabled state.");
+            async (query, token) =>
+            {
+                await using var reader = await query.ExecuteReaderAsync(CommandBehavior.SingleRow, token);
+                if (!await reader.ReadAsync(token))
+                {
+                    throw new InvalidOperationException("The email subscription procedure did not return its preference state.");
+                }
+
+                return new EmailSubscriptionPreference(reader.GetBoolean(0), reader.GetBoolean(1));
+            });
     }
 
     public Task<IReadOnlyList<AiDigestDelivery>> ClaimDueAsync(CancellationToken cancellationToken) =>

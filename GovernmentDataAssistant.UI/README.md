@@ -1,6 +1,6 @@
 # Government Data Assistant UI
 
-Angular and TypeScript single-page application for Entra External ID sign-in, user-owned company profiles, daily AI opportunity email preferences, and the assistant API.
+Angular and TypeScript single-page application for Entra External ID sign-in, user-owned company profiles, contract and grant opportunity matching, daily AI opportunity email preferences, and the assistant API.
 
 ## Run locally
 
@@ -17,10 +17,12 @@ The sign-in and sign-up buttons redirect to the configured Entra External ID use
 - Create company profiles tied to the signed-in user and edit profile details as an owner; SAM UEI is optional and is verified by the API when supplied.
 - View company profile details and choose among profiles the user can access.
 - Edit the signed-in user's display, first, and last name on their Entra External ID profile using Microsoft Graph delegated access.
-- Opt in or out of a daily AI-scored opportunity digest for each profile. The recipient is the user's verified identity-provider email.
+- Opt in or out of a daily AI-scored opportunity digest for each profile, and separately opt into grant matches. The recipient is the user's verified identity-provider email.
 - Ask general government-contracting questions without a company profile. Profiles with declared capabilities can use personalized matching without a linked UEI; profiles without declared capabilities use linked government-award data.
 - Entra administrator-role users can select an ingested AI company profile; regular users remain scoped to their active company memberships.
 
 The public Nicera Software overview is shown on the app's sign-in page and workspace. Set `contactEmail` and `companyWebsite` in `public/app-config.json` to publish Nicera's real contact details; leave either empty to omit that link.
 
 Daily email sending also requires Azure Communication Services Email configured on the backend, a connected verified sender domain, and the API's managed identity assigned the least-privileged Email sending role. See the API README for backend configuration and SQL deployment.
+
+This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.

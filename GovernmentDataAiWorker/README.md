@@ -1,6 +1,6 @@
 # Government Data AI Worker
 
-This separate worker enriches existing `dbo.Opportunities` rows and analyzes existing contract and spending awards. It does not call or modify the ingestion service. Its profile, embedding, recompete, competitor-profile, and recommendation processors run independently and poll the database, so one processor can retry without blocking another. Model types and files under `Models` use the `Ai` prefix to distinguish worker models from ingestion/API models.
+This separate worker enriches existing `dbo.Opportunities` rows and analyzes existing contract and spending awards, including USAspending assistance awards. It does not call or modify the ingestion service. Its profile, embedding, recompete, competitor-profile, and recommendation processors run independently and poll the database, so one processor can retry without blocking another. Model types and files under `Models` use the `Ai` prefix to distinguish worker models from ingestion/API models.
 
 ## Configuration
 
@@ -23,7 +23,7 @@ The worker is an ASP.NET Core app that keeps its processors running as hosted ba
 
 ## Opportunity profiles
 
-The profile processor uses Azure OpenAI Structured Outputs and upserts into `dbo.AIOpportunityProfiles`. It retries failed rows on later sweeps and avoids persisting a profile if the source opportunity changed during generation.
+The profile processor uses Azure OpenAI Structured Outputs and upserts into `dbo.AIOpportunityProfiles`. Grants.gov grant details (including source-listed eligible applicant types, funding instruments, funding categories, and assistance listings) are supplied separately from the description. The model must keep eligibility criteria distinct from capability fit and must not claim that a business qualifies unless company evidence establishes it. It retries failed rows on later sweeps and avoids persisting a profile if the source opportunity changed during generation.
 
 ## Opportunity embeddings
 
@@ -39,7 +39,7 @@ The competitor-profile processor derives observed metrics deterministically from
 
 ## Company profiles
 
-The company-profile processor identifies companies by UEI from `ContractAwards`/`ContractAwardVendors` and `SpendingAwards`/`SpendingAwardRecipients`. It sends the legal/recorded name and aggregated procurement evidence (observed award count/value, common NAICS codes and agencies, and recent contract descriptions) to Azure OpenAI Structured Outputs. The response populates `ExecutiveSummary`, `CoreCapabilitiesJson`, `IndustryKeywordsJson`, `PreferredAgenciesJson`, and `PreferredNAICSJson`. The model is instructed to infer only from the evidence and to state uncertainty rather than invent capabilities or certifications. Profiles are upserted by UEI, preserving `CompanyId` so dependent agency recommendations remain linked, and refreshed when source awards change. Entries without an observed UEI are skipped because a stable company identity cannot be assigned safely.
+The company-profile processor identifies companies by UEI from `ContractAwards`/`ContractAwardVendors` and `SpendingAwards`/`SpendingAwardRecipients`. It sends the legal/recorded name and aggregated procurement evidence (observed award count/value, common NAICS codes and agencies, recent award descriptions, and USAspending award type/assistance-listing data) to Azure OpenAI Structured Outputs. The response populates `ExecutiveSummary`, `CoreCapabilitiesJson`, `IndustryKeywordsJson`, `PreferredAgenciesJson`, and `PreferredNAICSJson`. The model is instructed to infer only from the evidence and to state uncertainty rather than invent capabilities or certifications; prior assistance awards are not proof of eligibility for future grants. Profiles are upserted by UEI, preserving `CompanyId` so dependent agency recommendations remain linked, and refreshed when source awards change. Entries without an observed UEI are skipped because a stable company identity cannot be assigned safely.
 
 ## Agency recommendations
 
@@ -50,5 +50,7 @@ The agency-recommendation processor scores each company profile against each age
 The opportunity-score processor compares each `AICompanyProfiles` record to each opportunity with a current `AIOpportunityProfiles` record. It uses company capabilities, industry and preferred NAICS/agencies, opportunity requirements, set-aside, and AI profile fields. Azure OpenAI Structured Outputs generates a 0-100 fit score, a score-band recommendation (`Strong Fit`, `Potential Fit`, or `Not Recommended`), and evidence/risk rationale. Inputs are treated as untrusted text; scores are evidence-based indicators, not guarantees. Results are uniquely keyed by `(CompanyId, OpportunityId)` and recalculated when the company profile, opportunity AI profile, or source opportunity changes. A score is persisted only if the input snapshots are still current; the opportunity AI profile must also be at least as recent as the underlying opportunity.
 
 For user company profiles with declared `CompanyProfiles.Capabilities`, a separate processor uses those capabilities as the primary fit signal and linked `AICompanyProfiles` award evidence only as corroboration. It can score profiles that have no linked UEI/AI profile. These results are keyed by `(CompanyProfileId, OpportunityId)` in `CompanyProfileOpportunityScores`, and are refreshed when the declared profile, linked government profile, opportunity AI profile, or source opportunity changes. Profiles without declared capabilities continue to use the shared UEI-derived scores; profiles with neither source are not eligible for company-specific matching.
+
+Grant scoring receives the source-listed eligible applicant types as grant criteria, separately from company capabilities and award history. Scores are fit indicators, not a determination of legal or program eligibility; the assistant and digest must retain that distinction.
 
 Publish the SQL project containing the AI profile, embedding, recompete, competitor-profile, agency-recommendation, company-profile, and opportunity-score procedures before starting the worker. The project updates `AIContractRecompetes` with a source timestamp, foreign key, and unique award index; `AICompetitorProfiles` with a source timestamp and unique vendor-name index; `AICompanyProfiles` with UEI/name/source columns and a unique UEI index; `AIAgencyRecommendations` with source timestamps, a company-profile foreign key, and a unique company/agency index; and the shared and profile-scoped opportunity-score tables with source timestamps, foreign keys, and unique company/opportunity indexes. Source timestamp checks reject results generated from stale source data. Deploy a single worker instance per database until multi-instance claim/lease coordination is introduced.

@@ -60,6 +60,7 @@ export interface UpdateCompanyProfileRequest {
 
 export interface EmailSubscription {
   enabled: boolean;
+  includeGrants: boolean;
   email: string | null;
   emailVerified: boolean;
   deliveryConfigured: boolean;

@@ -23,4 +23,6 @@ public sealed record AiOpportunityScoreInput(
     string? EstimatedContractSizeCategory,
     DateTime? CompanyProfileGeneratedUtc,
     DateTime? OpportunityProfileGeneratedUtc,
-    DateTime? OpportunityLastSyncedUtc);
+    DateTime? OpportunityLastSyncedUtc,
+    string? OpportunityKind = null,
+    string? GrantDetailsJson = null);

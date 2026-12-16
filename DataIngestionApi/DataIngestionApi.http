@@ -50,3 +50,9 @@ Content-Type: application/json
 }
 
 ###
+
+POST {{DataIngestionApi_HostAddress}}/api/ingestion/schedule/grants
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
+Accept: application/json
+
+###

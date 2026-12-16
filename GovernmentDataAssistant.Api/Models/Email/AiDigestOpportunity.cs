@@ -7,4 +7,5 @@ public sealed record AiDigestOpportunity(
     DateTime? ResponseDeadline,
     string? UiLink,
     decimal? FitScore,
-    string? Recommendation);
+    string? Recommendation,
+    string? OpportunityKind);

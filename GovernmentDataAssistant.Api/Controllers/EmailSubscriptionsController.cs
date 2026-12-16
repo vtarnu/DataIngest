@@ -38,13 +38,13 @@ public sealed class EmailSubscriptionsController(
             return NotFound();
         }
 
-        var enabled = await subscriptionRepository.GetEnabledAsync(userId.Value, companyProfileId, cancellationToken);
-        if (enabled is null)
+        var preference = await subscriptionRepository.GetAsync(userId.Value, companyProfileId, cancellationToken);
+        if (preference is null)
         {
             return NotFound();
         }
 
-        return Ok(ToResponse(enabled.Value, identity));
+        return Ok(ToResponse(preference, identity));
     }
 
     [HttpPut("{companyProfileId:guid}")]
@@ -85,9 +85,9 @@ public sealed class EmailSubscriptionsController(
             });
         }
 
-        var enabled = await subscriptionRepository.SetEnabledAsync(
-            userId.Value, companyProfileId, request.Enabled, cancellationToken);
-        return Ok(ToResponse(enabled, identity));
+        var preference = await subscriptionRepository.SetAsync(
+            userId.Value, companyProfileId, request.Enabled, request.IncludeGrants, cancellationToken);
+        return Ok(ToResponse(preference, identity));
     }
 
     [HttpPost("{companyProfileId:guid}/send-now")]
@@ -129,13 +129,13 @@ public sealed class EmailSubscriptionsController(
             });
         }
 
-        var enabled = await subscriptionRepository.GetEnabledAsync(userId.Value, companyProfileId, cancellationToken);
-        if (enabled is null)
+        var preference = await subscriptionRepository.GetAsync(userId.Value, companyProfileId, cancellationToken);
+        if (preference is null)
         {
             return NotFound();
         }
 
-        if (!enabled.Value)
+        if (!preference.Enabled)
         {
             return Conflict(new ProblemDetails { Title = "The email digest subscription is disabled" });
         }
@@ -164,6 +164,6 @@ public sealed class EmailSubscriptionsController(
         return Ok(new EmailDigestSendResponse("Submitted"));
     }
 
-    private EmailSubscriptionResponse ToResponse(bool enabled, ExternalUserIdentity identity) =>
-        new(enabled, identity.Email, identity.EmailVerified, emailDigestOptions.IsConfigured);
+    private EmailSubscriptionResponse ToResponse(EmailSubscriptionPreference preference, ExternalUserIdentity identity) =>
+        new(preference.Enabled, preference.IncludeGrants, identity.Email, identity.EmailVerified, emailDigestOptions.IsConfigured);
 }

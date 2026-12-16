@@ -55,7 +55,9 @@ public sealed class OpportunityScoreRepository(string connectionString)
                 ReadString(reader, 19),
                 reader.IsDBNull(20) ? null : reader.GetDateTime(20),
                 reader.IsDBNull(21) ? null : reader.GetDateTime(21),
-                reader.IsDBNull(22) ? null : reader.GetDateTime(22)));
+                reader.IsDBNull(22) ? null : reader.GetDateTime(22),
+                ReadString(reader, 23),
+                ReadString(reader, 24)));
         }
 
         return scores;
@@ -115,7 +117,9 @@ public sealed class OpportunityScoreRepository(string connectionString)
                 reader.IsDBNull(24) ? null : reader.GetInt32(24),
                 ReadString(reader, 25),
                 reader.IsDBNull(26) ? null : reader.GetDateTime(26),
-                reader.IsDBNull(27) ? null : reader.GetDateTime(27)));
+                reader.IsDBNull(27) ? null : reader.GetDateTime(27),
+                ReadString(reader, 28),
+                ReadString(reader, 29)));
         }
 
         return scores;

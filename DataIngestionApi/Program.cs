@@ -6,6 +6,10 @@ builder.Services.AddControllers();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractOpportunitiesClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractAwardsClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.UsaSpendingAwardsClient>();
+builder.Services.AddHttpClient<DataIngestionApi.Services.GrantsGovOpportunitiesClient>();
+builder.Services.AddScoped<
+    DataIngestionApi.Services.IGrantsGovOpportunityIngestionService,
+    DataIngestionApi.Services.GrantsGovOpportunityIngestionService>();
 builder.Services.AddSingleton<DataIngestionApi.Services.GovernmentDataSyncControl>();
 builder.Services.AddSingleton<DataIngestionApi.Services.GovernmentDataSyncService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<DataIngestionApi.Services.GovernmentDataSyncService>());

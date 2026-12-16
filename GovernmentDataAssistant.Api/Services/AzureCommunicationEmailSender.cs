@@ -31,6 +31,12 @@ public sealed class AzureCommunicationEmailSender(
         }
         else
         {
+            if (opportunities.Any(opportunity => opportunity.OpportunityKind == "GRANT"))
+            {
+                content.AppendLine("This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.");
+                content.AppendLine();
+            }
+
             foreach (var opportunity in opportunities)
             {
                 content.AppendLine(CleanText(opportunity.Title) is { Length: > 0 } title ? title : "Untitled opportunity");
@@ -54,10 +60,10 @@ public sealed class AzureCommunicationEmailSender(
                     content.AppendLine($"Response deadline (as listed): {deadline.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}");
                 }
 
-                var opportunityLink = GetSamOpportunityLink(opportunity.UiLink);
+                var opportunityLink = GetOpportunityLink(opportunity.UiLink, opportunity.OpportunityKind);
                 if (opportunityLink is not null)
                 {
-                    content.AppendLine($"View on SAM.gov: {opportunityLink.AbsoluteUri}");
+                    content.AppendLine($"View on {(opportunity.OpportunityKind == "GRANT" ? "Grants.gov" : "SAM.gov")}: {opportunityLink.AbsoluteUri}");
                 }
 
                 content.AppendLine();
@@ -121,12 +127,15 @@ public sealed class AzureCommunicationEmailSender(
         return new string(value.Select(character => char.IsControl(character) ? ' ' : character).ToArray());
     }
 
-    private static Uri? GetSamOpportunityLink(string? value) =>
+    private static Uri? GetOpportunityLink(string? value, string? opportunityKind) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
         && string.IsNullOrEmpty(uri.UserInfo)
-        && (uri.Host.Equals("sam.gov", StringComparison.OrdinalIgnoreCase)
-            || uri.Host.EndsWith(".sam.gov", StringComparison.OrdinalIgnoreCase))
+        && (opportunityKind == "GRANT"
+            ? uri.Host.Equals("grants.gov", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".grants.gov", StringComparison.OrdinalIgnoreCase)
+            : uri.Host.Equals("sam.gov", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".sam.gov", StringComparison.OrdinalIgnoreCase))
             ? uri
             : null;
 }

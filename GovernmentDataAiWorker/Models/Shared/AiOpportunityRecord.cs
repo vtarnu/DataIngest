@@ -7,4 +7,6 @@ public sealed record AiOpportunityRecord(
     string? NaicsCode,
     string? SetAsideCode,
     string? Description,
-    DateTime? LastSyncedUtc);
+    DateTime? LastSyncedUtc,
+    string? OpportunityKind = null,
+    string? GrantDetailsJson = null);

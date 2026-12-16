@@ -60,10 +60,14 @@ export class AssistantApiService {
     ));
   }
 
-  async setEmailSubscription(companyProfileId: string, enabled: boolean): Promise<EmailSubscription> {
+  async setEmailSubscription(
+    companyProfileId: string,
+    enabled: boolean,
+    includeGrants: boolean,
+  ): Promise<EmailSubscription> {
     return firstValueFrom(this.http.put<EmailSubscription>(
       this.url(`/api/email-subscriptions/${encodeURIComponent(companyProfileId)}`),
-      { enabled },
+      { enabled, includeGrants },
       await this.options(),
     ));
   }

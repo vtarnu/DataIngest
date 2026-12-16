@@ -9,6 +9,7 @@ public sealed class GovernmentDataSyncService(
     ILogger<GovernmentDataSyncService> logger) : BackgroundService
 {
     private static readonly TimeSpan OpportunitiesInterval = TimeSpan.FromHours(4);
+    private static readonly TimeSpan GrantsInterval = TimeSpan.FromHours(12);
     private static readonly TimeSpan AwardsInterval = TimeSpan.FromHours(12);
     private const int OpportunitiesPageSize = 1000;
     private const int ContractAwardsPageSize = 100;
@@ -48,6 +49,7 @@ public sealed class GovernmentDataSyncService(
             using var scheduleCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var schedules = Task.WhenAll(
                 RunScheduleAsync("SAM opportunities", OpportunitiesInterval, SyncOpportunitiesAsync, scheduleCancellation.Token),
+                RunScheduleAsync("Grants.gov opportunities", GrantsInterval, SyncGrantsGovOpportunitiesAsync, scheduleCancellation.Token),
                 RunScheduleAsync("USAspending awards", AwardsInterval, SyncSpendingAwardsAsync, scheduleCancellation.Token),
                 RunScheduleAsync("SAM contract awards", AwardsInterval, SyncContractAwardsAsync, scheduleCancellation.Token));
 
@@ -69,6 +71,13 @@ public sealed class GovernmentDataSyncService(
 
             logger.LogInformation("Government data ingestion schedules disabled.");
         }
+    }
+
+    private async Task SyncGrantsGovOpportunitiesAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var ingestionService = scope.ServiceProvider.GetRequiredService<IGrantsGovOpportunityIngestionService>();
+        await ingestionService.IngestAsync(cancellationToken);
     }
 
     private async Task RunScheduleAsync(

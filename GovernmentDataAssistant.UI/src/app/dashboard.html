@@ -185,6 +185,17 @@
                 } @else {
                   <p class="small-copy">Delivered to {{ preference.email }}.</p>
                 }
+                @if (preference.enabled) {
+                  <label class="small-copy">
+                    <input
+                      type="checkbox"
+                      [ngModel]="preference.includeGrants"
+                      [ngModelOptions]="{ standalone: true }"
+                      [disabled]="isUpdatingSubscription"
+                      (ngModelChange)="setGrantDigestPreference($event)">
+                    Include grant matches from Grants.gov
+                  </label>
+                }
               }
             </div>
             @if (subscription; as preference) {
@@ -331,4 +342,7 @@
   }
 </main>
 
-<footer class="page-footer">Government Data Assistant · Your profile and email preferences are managed securely.</footer>
+<footer class="page-footer">
+  Government Data Assistant · Your profile and email preferences are managed securely.
+  This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.
+</footer>

@@ -28,4 +28,6 @@ public sealed record CompanyProfileOpportunityScoreInput(
     int? ComplexityScore,
     string? EstimatedContractSizeCategory,
     DateTime? OpportunityProfileGeneratedUtc,
-    DateTime? OpportunityLastSyncedUtc);
+    DateTime? OpportunityLastSyncedUtc,
+    string? OpportunityKind = null,
+    string? GrantDetailsJson = null);
