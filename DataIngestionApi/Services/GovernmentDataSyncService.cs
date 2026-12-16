@@ -77,7 +77,7 @@ public sealed class GovernmentDataSyncService(
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var ingestionService = scope.ServiceProvider.GetRequiredService<IGrantsGovOpportunityIngestionService>();
-        await ingestionService.IngestAsync(cancellationToken);
+        await ingestionService.IngestAsync(includeResponsePayloads: false, cancellationToken);
     }
 
     private async Task RunScheduleAsync(

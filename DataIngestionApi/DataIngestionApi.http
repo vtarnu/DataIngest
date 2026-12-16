@@ -1,16 +1,20 @@
 @DataIngestionApi_HostAddress = http://localhost:5100
+@DataIngestionApi_ScheduleControlKey = <set-this-to-your-secure-local-key>
 
 GET {{DataIngestionApi_HostAddress}}/DataIngestion/contract-opportunities?postedFrom=01/01/2026&postedTo=01/31/2026&limit=10&offset=0
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
 Accept: application/json
 
 ###
 
 GET {{DataIngestionApi_HostAddress}}/DataIngestion/contract-awards?limit=10&offset=0&naicsCode=541512&fiscalYear=2025
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
 Accept: application/json
 
 ###
 
 POST {{DataIngestionApi_HostAddress}}/DataIngestion/usaspending-awards
+X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}
 Content-Type: application/json
 
 {
@@ -28,8 +32,6 @@ Content-Type: application/json
 }
 
 ###
-
-@DataIngestionApi_ScheduleControlKey = <set-this-to-your-secure-local-key>
 
 PUT {{DataIngestionApi_HostAddress}}/api/ingestion/schedule
 X-Schedule-Control-Key: {{DataIngestionApi_ScheduleControlKey}}

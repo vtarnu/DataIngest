@@ -6,7 +6,10 @@ builder.Services.AddControllers();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractOpportunitiesClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.SamContractAwardsClient>();
 builder.Services.AddHttpClient<DataIngestionApi.Services.UsaSpendingAwardsClient>();
-builder.Services.AddHttpClient<DataIngestionApi.Services.GrantsGovOpportunitiesClient>();
+builder.Services.AddHttpClient<DataIngestionApi.Services.GrantsGovOpportunitiesClient>(client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(5);
+});
 builder.Services.AddScoped<
     DataIngestionApi.Services.IGrantsGovOpportunityIngestionService,
     DataIngestionApi.Services.GrantsGovOpportunityIngestionService>();

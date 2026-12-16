@@ -1,4 +1,5 @@
 using DataIngestionApi.Models;
+using DataIngestionApi.Security;
 using DataIngestionApi.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,16 +12,25 @@ public sealed class DataIngestionController(
     UsaSpendingAwardsClient awardsClient,
     SamContractAwardsClient contractAwardsClient,
     GovernmentDataRepository dataRepository,
+    IConfiguration configuration,
     ILogger<DataIngestionController> logger) : ControllerBase
 {
     [HttpGet("contract-opportunities", Name = "GetContractOpportunities")]
     [ProducesResponseType(typeof(GetSamContractOpportunitiesResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<GetSamContractOpportunitiesResponse>> GetContractOpportunities(
         [FromQuery] GetSamContractOpportunitiesInput input,
+        [FromHeader(Name = "X-Schedule-Control-Key")] string? suppliedKey,
         CancellationToken cancellationToken)
     {
+        if (GetManualIngestionAuthorizationError(suppliedKey) is { } authorizationError)
+        {
+            return authorizationError;
+        }
+
         try
         {
             logger.LogInformation(
@@ -56,10 +66,18 @@ public sealed class DataIngestionController(
     [ProducesResponseType(typeof(PostUsaSpendingAwardsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<PostUsaSpendingAwardsResponse>> SearchUsaSpendingAwards(
         [FromBody] PostUsaSpendingAwardsRequest request,
+        [FromHeader(Name = "X-Schedule-Control-Key")] string? suppliedKey,
         CancellationToken cancellationToken)
     {
+        if (GetManualIngestionAuthorizationError(suppliedKey) is { } authorizationError)
+        {
+            return authorizationError;
+        }
+
         try
         {
             var awards = await awardsClient.SearchAsync(request, cancellationToken);
@@ -83,11 +101,19 @@ public sealed class DataIngestionController(
     [ProducesResponseType(typeof(GetSamContractAwardsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> GetSamContractAwards(
         [FromQuery] GetSamContractAwardsInput input,
-        CancellationToken cancellationToken,
-        [FromHeader(Name = "x-Api-Roles")] string? apiRoles)
+        [FromHeader(Name = "x-Api-Roles")] string? apiRoles,
+        [FromHeader(Name = "X-Schedule-Control-Key")] string? suppliedKey,
+        CancellationToken cancellationToken)
     {
+        if (GetManualIngestionAuthorizationError(suppliedKey) is { } authorizationError)
+        {
+            return authorizationError;
+        }
+
         try
         {
             if (string.Equals(input.Format, "csv", StringComparison.OrdinalIgnoreCase))
@@ -110,5 +136,28 @@ public sealed class DataIngestionController(
                     : $"SAM.gov returned HTTP {(int)exception.StatusCode.Value}."
             });
         }
+    }
+
+    private ActionResult? GetManualIngestionAuthorizationError(string? suppliedKey)
+    {
+        var configuredKey = configuration["ScheduleControl:ApiKey"];
+        if (string.IsNullOrWhiteSpace(configuredKey))
+        {
+            logger.LogError("Manual government-data ingestion was requested, but the control API key is not configured.");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+            {
+                Title = "Manual ingestion is not configured",
+                Detail = "Configure ScheduleControl:ApiKey through a secure configuration provider."
+            });
+        }
+
+        if (!ScheduleControlKeyValidator.KeysMatch(configuredKey, suppliedKey))
+        {
+            logger.LogWarning("Rejected manual government-data ingestion request with an invalid control key.");
+            return Unauthorized();
+        }
+
+        logger.LogInformation("Accepted manual government-data ingestion request for {Path}.", Request.Path);
+        return null;
     }
 }

@@ -33,6 +33,7 @@ public sealed class GrantsGovSearchRequest
     public string FundingCategories { get; init; } = string.Empty;
 }
 
+/// <summary>Contains one complete search response page returned by Grants.gov.</summary>
 public sealed class GrantsGovSearchResponse
 {
     [JsonPropertyName("errorcode")]
@@ -45,6 +46,7 @@ public sealed class GrantsGovSearchResponse
     public GrantsGovSearchData? Data { get; init; }
 }
 
+/// <summary>Contains search page metadata and the returned opportunity matches.</summary>
 public sealed class GrantsGovSearchData
 {
     [JsonPropertyName("hitCount")]
@@ -57,6 +59,7 @@ public sealed class GrantsGovSearchData
     public IReadOnlyList<GrantsGovOpportunityHit> Opportunities { get; init; } = [];
 }
 
+/// <summary>Represents one opportunity as returned by the Grants.gov search endpoint.</summary>
 public sealed class GrantsGovOpportunityHit
 {
     [JsonPropertyName("id")]
@@ -99,6 +102,7 @@ public sealed class GrantsGovFetchRequest
     public long OpportunityId { get; init; }
 }
 
+/// <summary>Contains the complete detail response returned by Grants.gov for one opportunity.</summary>
 public sealed class GrantsGovFetchResponse
 {
     [JsonPropertyName("errorcode")]
@@ -129,4 +133,6 @@ public sealed record GrantsGovOpportunityDetails(
 public sealed record GrantsGovIngestionResult(
     int RecordsProcessed,
     int DetailsFetched,
-    DateTimeOffset CompletedAtUtc);
+    DateTimeOffset CompletedAtUtc,
+    IReadOnlyList<GrantsGovSearchResponse> SearchResponses,
+    IReadOnlyList<GrantsGovFetchResponse> DetailResponses);

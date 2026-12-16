@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -26,13 +27,25 @@ public sealed class GovernmentDataRepository(
 
     public async Task<DateTime> GetDatabaseUtcNowAsync(CancellationToken cancellationToken)
     {
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT SYSUTCDATETIME();";
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is DateTime value
-            ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
-            : throw new InvalidOperationException("The database did not return its current UTC time.");
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogDebug("Reading database UTC time before Grants.gov ingestion.");
+        try
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT SYSUTCDATETIME();";
+            var result = await command.ExecuteScalarAsync(cancellationToken);
+            var databaseUtcNow = result is DateTime value
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : throw new InvalidOperationException("The database did not return its current UTC time.");
+            logger.LogDebug("Read database UTC time in {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            return databaseUtcNow;
+        }
+        catch (SqlException exception)
+        {
+            logger.LogError(exception, "Failed to read database UTC time after {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            throw;
+        }
     }
 
     public async Task<bool> SaveGrantOpportunityHitAsync(
@@ -41,28 +54,48 @@ public sealed class GovernmentDataRepository(
         string searchContentHash,
         CancellationToken cancellationToken)
     {
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = System.Data.CommandType.StoredProcedure;
-        command.CommandText = "dbo.usp_GrantOpportunity_ScheduledUpsert";
-        command.CommandTimeout = 60;
-        command.Parameters.AddWithValue("@OpportunityId", hit.Id);
-        command.Parameters.AddWithValue("@NoticeId", $"GRANTS_GOV:{hit.Id}");
-        command.Parameters.AddWithValue("@OpportunityNumber", (object?)hit.Number ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Title", (object?)hit.Title ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Agency", (object?)hit.AgencyName ?? DBNull.Value);
-        command.Parameters.AddWithValue("@AgencyCode", (object?)hit.AgencyCode ?? DBNull.Value);
-        command.Parameters.AddWithValue("@OpportunityStatus", (object?)hit.OpportunityStatus ?? DBNull.Value);
-        command.Parameters.AddWithValue("@DocumentType", (object?)hit.DocumentType ?? DBNull.Value);
-        command.Parameters.AddWithValue("@OpenDate", ParseDateTime(hit.OpenDate) is { } openDate ? openDate : DBNull.Value);
-        command.Parameters.AddWithValue("@CloseDate", ParseDateTime(hit.CloseDate) is { } closeDate ? closeDate : DBNull.Value);
-        command.Parameters.AddWithValue("@AssistanceListingsJson", JsonSerializer.Serialize(hit.AssistanceListings ?? [], JsonOptions));
-        command.Parameters.AddWithValue("@SearchJson", searchJson);
-        command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is bool shouldFetchDetails
-            ? shouldFetchDetails
-            : throw new InvalidOperationException("The Grants.gov opportunity upsert did not return its detail-fetch state.");
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogDebug("Persisting Grants.gov search record {OpportunityId}.", hit.Id);
+        try
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandType = System.Data.CommandType.StoredProcedure;
+            command.CommandText = "dbo.usp_GrantOpportunity_ScheduledUpsert";
+            command.CommandTimeout = 60;
+            command.Parameters.AddWithValue("@OpportunityId", hit.Id);
+            command.Parameters.AddWithValue("@NoticeId", $"GRANTS_GOV:{hit.Id}");
+            command.Parameters.AddWithValue("@OpportunityNumber", (object?)hit.Number ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Title", (object?)hit.Title ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Agency", (object?)hit.AgencyName ?? DBNull.Value);
+            command.Parameters.AddWithValue("@AgencyCode", (object?)hit.AgencyCode ?? DBNull.Value);
+            command.Parameters.AddWithValue("@OpportunityStatus", (object?)hit.OpportunityStatus ?? DBNull.Value);
+            command.Parameters.AddWithValue("@DocumentType", (object?)hit.DocumentType ?? DBNull.Value);
+            command.Parameters.AddWithValue("@OpenDate", ParseDateTime(hit.OpenDate) is { } openDate ? openDate : DBNull.Value);
+            command.Parameters.AddWithValue("@CloseDate", ParseDateTime(hit.CloseDate) is { } closeDate ? closeDate : DBNull.Value);
+            command.Parameters.AddWithValue("@AssistanceListingsJson", JsonSerializer.Serialize(hit.AssistanceListings ?? [], JsonOptions));
+            command.Parameters.AddWithValue("@SearchJson", searchJson);
+            command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
+            var result = await command.ExecuteScalarAsync(cancellationToken);
+            var shouldFetchDetails = result is bool value
+                ? value
+                : throw new InvalidOperationException("The Grants.gov opportunity upsert did not return its detail-fetch state.");
+            logger.LogDebug(
+                "Persisted Grants.gov search record {OpportunityId} in {ElapsedMilliseconds} ms; detail fetch required: {ShouldFetchDetails}.",
+                hit.Id,
+                stopwatch.ElapsedMilliseconds,
+                shouldFetchDetails);
+            return shouldFetchDetails;
+        }
+        catch (SqlException exception)
+        {
+            logger.LogError(
+                exception,
+                "Failed to persist Grants.gov search record {OpportunityId} after {ElapsedMilliseconds} ms.",
+                hit.Id,
+                stopwatch.ElapsedMilliseconds);
+            throw;
+        }
     }
 
     public async Task SaveGrantOpportunityDetailsAsync(
@@ -82,39 +115,68 @@ public sealed class GovernmentDataRepository(
         var description = GetString(synopsis, "synopsisDesc");
         var opportunityNumber = GetString(detail, "opportunityNumber") ?? hit.Number;
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandType = System.Data.CommandType.StoredProcedure;
-        command.CommandText = "dbo.usp_GrantOpportunity_DetailsUpsert";
-        command.CommandTimeout = 60;
-        command.Parameters.AddWithValue("@OpportunityId", hit.Id);
-        command.Parameters.AddWithValue("@OpportunityNumber", (object?)opportunityNumber ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Description", (object?)description ?? DBNull.Value);
-        command.Parameters.AddWithValue("@AwardFloor", ParseGrantAmount(GetString(synopsis, "awardFloor")) is { } floor ? floor : DBNull.Value);
-        command.Parameters.AddWithValue("@AwardCeiling", ParseGrantAmount(GetString(synopsis, "awardCeiling")) is { } ceiling ? ceiling : DBNull.Value);
-        command.Parameters.AddWithValue("@CostSharing", GetBoolean(synopsis, "costSharing") is { } costSharing ? costSharing : DBNull.Value);
-        command.Parameters.AddWithValue("@EligibleApplicantTypesJson", applicantTypes);
-        command.Parameters.AddWithValue("@FundingInstrumentsJson", fundingInstruments);
-        command.Parameters.AddWithValue("@FundingCategoriesJson", fundingCategories);
-        command.Parameters.AddWithValue("@AssistanceListingsJson", assistanceListings);
-        command.Parameters.AddWithValue("@DetailJson", detailJson);
-        command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
-        command.Parameters.AddWithValue("@DetailContentHash", detailContentHash);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogDebug("Persisting Grants.gov details for opportunity {OpportunityId}.", hit.Id);
+        try
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandType = System.Data.CommandType.StoredProcedure;
+            command.CommandText = "dbo.usp_GrantOpportunity_DetailsUpsert";
+            command.CommandTimeout = 60;
+            command.Parameters.AddWithValue("@OpportunityId", hit.Id);
+            command.Parameters.AddWithValue("@OpportunityNumber", (object?)opportunityNumber ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Description", (object?)description ?? DBNull.Value);
+            command.Parameters.AddWithValue("@AwardFloor", ParseGrantAmount(GetString(synopsis, "awardFloor")) is { } floor ? floor : DBNull.Value);
+            command.Parameters.AddWithValue("@AwardCeiling", ParseGrantAmount(GetString(synopsis, "awardCeiling")) is { } ceiling ? ceiling : DBNull.Value);
+            command.Parameters.AddWithValue("@CostSharing", GetBoolean(synopsis, "costSharing") is { } costSharing ? costSharing : DBNull.Value);
+            command.Parameters.AddWithValue("@EligibleApplicantTypesJson", applicantTypes);
+            command.Parameters.AddWithValue("@FundingInstrumentsJson", fundingInstruments);
+            command.Parameters.AddWithValue("@FundingCategoriesJson", fundingCategories);
+            command.Parameters.AddWithValue("@AssistanceListingsJson", assistanceListings);
+            command.Parameters.AddWithValue("@DetailJson", detailJson);
+            command.Parameters.AddWithValue("@SearchContentHash", searchContentHash);
+            command.Parameters.AddWithValue("@DetailContentHash", detailContentHash);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            logger.LogDebug(
+                "Persisted Grants.gov details for opportunity {OpportunityId} in {ElapsedMilliseconds} ms.",
+                hit.Id,
+                stopwatch.ElapsedMilliseconds);
+        }
+        catch (SqlException exception)
+        {
+            logger.LogError(
+                exception,
+                "Failed to persist Grants.gov details for opportunity {OpportunityId} after {ElapsedMilliseconds} ms.",
+                hit.Id,
+                stopwatch.ElapsedMilliseconds);
+            throw;
+        }
     }
 
     public async Task RecordGrantsGovSyncAsync(DateTime syncStartedUtc, CancellationToken cancellationToken)
     {
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        await ExecuteAsync(
-            connection,
-            transaction,
-            "dbo.usp_GrantOpportunity_MarkMissingInactive",
-            cancellationToken,
-            ("@SyncStartedUtc", syncStartedUtc));
-        await RecordSuccessfulSyncAsync(connection, transaction, "GRANTS_GOV_OPPORTUNITIES", cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogInformation("Recording successful Grants.gov sync and deactivating missing opportunities.");
+        try
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken);
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await ExecuteAsync(
+                connection,
+                transaction,
+                "dbo.usp_GrantOpportunity_MarkMissingInactive",
+                cancellationToken,
+                ("@SyncStartedUtc", syncStartedUtc));
+            await RecordSuccessfulSyncAsync(connection, transaction, "GRANTS_GOV_OPPORTUNITIES", cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            logger.LogInformation("Recorded successful Grants.gov sync in {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+        }
+        catch (SqlException exception)
+        {
+            logger.LogError(exception, "Failed to record successful Grants.gov sync after {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            throw;
+        }
     }
 
     public async Task SaveScheduledOpportunitiesAsync(
@@ -398,9 +460,27 @@ public sealed class GovernmentDataRepository(
             throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection to enable database persistence.");
         }
 
+        var stopwatch = Stopwatch.StartNew();
+        logger.LogDebug("Opening SQL connection for data ingestion.");
         var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
-        return connection;
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            logger.LogDebug("Opened SQL connection for data ingestion in {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            return connection;
+        }
+        catch (SqlException exception)
+        {
+            logger.LogError(exception, "Failed to open SQL connection for data ingestion after {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            await connection.DisposeAsync();
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogDebug("SQL connection opening was canceled after {ElapsedMilliseconds} ms.", stopwatch.ElapsedMilliseconds);
+            await connection.DisposeAsync();
+            throw;
+        }
     }
 
     private static async Task<Guid> UpsertOpportunityAsync(
