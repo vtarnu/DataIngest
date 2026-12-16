@@ -39,6 +39,11 @@ testem.log
 /typings
 __screenshots__/
 
+# Impeccable configuration files
+/.github/skills/impeccable/
+/.github/hooks/impeccable.json
+/.impeccable/config.json
+
 # System files
 .DS_Store
 Thumbs.db

@@ -298,6 +298,19 @@ a:focus-visible {
   font-size: 0.82rem;
 }
 
+.grant-digest-option {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.4rem;
+}
+
+.grant-digest-option input {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  width: auto;
+}
+
 .create-profile {
   padding-top: 1.15rem;
 }

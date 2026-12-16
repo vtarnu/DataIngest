@@ -186,14 +186,14 @@
                   <p class="small-copy">Delivered to {{ preference.email }}.</p>
                 }
                 @if (preference.enabled) {
-                  <label class="small-copy">
+                  <label class="small-copy grant-digest-option">
                     <input
                       type="checkbox"
                       [ngModel]="preference.includeGrants"
                       [ngModelOptions]="{ standalone: true }"
                       [disabled]="isUpdatingSubscription"
                       (ngModelChange)="setGrantDigestPreference($event)">
-                    Include grant matches from Grants.gov
+                    Include grant matches
                   </label>
                 }
               }
