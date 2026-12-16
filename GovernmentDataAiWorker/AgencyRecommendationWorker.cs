@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.AgencyRecommendations;
 using GovernmentDataAiWorker.Services;
@@ -79,6 +80,14 @@ public sealed class AgencyRecommendationWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (SqlException exception) when (exception.Number is 50036 or 50037)
+                {
+                    logger.LogInformation(
+                        "Discarded stale agency recommendation for company {CompanyId} and agency {AgencyName} because {ChangedData} changed during generation; it will be retried on a later poll.",
+                        input.CompanyId,
+                        input.AgencyName,
+                        exception.Number == 50036 ? "the company profile" : "the agency source data");
                 }
                 catch (Exception exception)
                 {
