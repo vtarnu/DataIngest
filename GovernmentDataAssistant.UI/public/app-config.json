@@ -1,8 +1,9 @@
 {
   "apiBaseUrl": "https://localhost:58870",
-  "identityClientId": "<spa-client-id>",
-  "authority": "https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0",
-  "apiScope": "api://<api-app-client-id>/assistant.access",
-  "contactEmail": "",
-  "companyWebsite": ""
+  "identityClientId": "1ae8e9c7-6bd9-4fda-907e-a8ac23594b70",
+  "authority": "https://nicerasoftware.ciamlogin.com/94748e45-a22a-45a3-a7c0-865819d6dfca/v2.0",
+  "apiScope": "api://97ab80c3-25b4-4c34-b98d-96d04418c952/assistant.access",
+  "graphUserReadWriteScope": "User.ReadWrite",
+  "contactEmail": "vtarnu@outlook.com",
+  "companyWebsite": "https://nicerasoftware.com"
 }
