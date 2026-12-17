@@ -1,0 +1,19 @@
+@baseUrl = https://localhost:58870
+@token = replace-with-access-token
+@awardId = 00000000-0000-0000-0000-000000000001
+
+### Search SAM awards by number prefix
+GET {{baseUrl}}/api/contract-summaries/awards?source=sam&prefix=ABC
+Authorization: Bearer {{token}}
+
+### Read award facts and summary status
+GET {{baseUrl}}/api/contract-summaries/awards/sam/{{awardId}}
+Authorization: Bearer {{token}}
+
+### Explicitly request a summary
+POST {{baseUrl}}/api/contract-summaries/awards/sam/{{awardId}}/request
+Authorization: Bearer {{token}}
+
+### Invalid prefix
+GET {{baseUrl}}/api/contract-summaries/awards?source=sam&prefix=A
+Authorization: Bearer {{token}}

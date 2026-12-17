@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using ContractSummaries;
 using Azure.Communication.Email;
 using Azure.Identity;
 using GovernmentDataAssistant.Api.Assistant;
@@ -134,6 +135,9 @@ if (allowedOrigins.Length > 0)
 builder.Services.AddSingleton(sp => new AssistantDataRepository(
     connectionString,
     sp.GetRequiredService<ILogger<AssistantDataRepository>>()));
+builder.Services.AddSingleton(new ContractSummaryRepository(connectionString));
+builder.Services.AddHttpClient<UsaSpendingContractVerifier>(client => client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddScoped<IContractSummaryService, ContractSummaryService>();
 builder.Services.AddSingleton(sp => new UserCompanyRepository(
     connectionString,
     sp.GetRequiredService<ILogger<UserCompanyRepository>>()));

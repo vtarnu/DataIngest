@@ -2,6 +2,8 @@
 
 A separate authenticated API for asking questions about government contract and grant opportunities and the AI enrichment produced by `GovernmentDataAiWorker`. It does not invoke the ingestion service or AI worker, and it does not persist conversation history. Each request is independent and queries current database results through allowlisted, read-only stored procedures.
 
+Contract summaries are an exception to the read-only chat-data flow: an explicit request queues work in the shared database for the AI worker.
+
 Open grant opportunities are sourced from the public Grants.gov `search2` and `fetchOpportunity` APIs. Grants.gov entries share the opportunity-profile and company-scoring pipeline but are stored with a separate source/kind identity and grant-specific eligibility, funding, and assistance-listing details. Only currently posted opportunities are considered; expired grants are excluded from AI queues, assistant results, and digests. Source-listed applicant categories are not proof that a particular company is eligible.
 
 This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.
@@ -44,6 +46,7 @@ For local development, configure `Authentication:Authority` and `Authentication:
 - `AzureOpenAI__Endpoint` — HTTPS Azure OpenAI resource root.
 - `AzureOpenAI__ApiKey` — secret from a secure provider.
 - `AzureOpenAI__DeploymentName` — deployed chat model supporting tool/function calling.
+- `ContractSummaries__ModelVersion` — optional summary model/version label; defaults to `AzureOpenAI__DeploymentName`. Set the same value in the API and worker, and change it when the model behind a deployment changes.
 - `SAM_API_KEY` — SAM.gov API key from a secure configuration provider, required to verify UEIs.
 - `AzureCommunicationServices__Endpoint` — HTTPS endpoint of an Azure Communication Services resource connected to a verified Email Communication Services domain.
 - `EmailDigest__SenderAddress` — sender address authorized on that verified domain.
@@ -73,6 +76,14 @@ Response:
 ```
 
 Questions are limited to 4000 characters. The endpoint allows up to 20 requests per authenticated subject per minute. There is no conversation ID or server-side history yet; the UI may present its own turn context, but each API call is evaluated without stored prior turns.
+
+### Contract summaries
+
+Authenticated users can search award-number prefixes with `GET /api/contract-summaries/awards?source=sam&prefix=...`, read an award and summary status with `GET /api/contract-summaries/awards/{source}/{id}`, and explicitly queue generation with `POST /api/contract-summaries/awards/{source}/{id}/request`. The source is `sam` or `usaspending`; IDs are database GUIDs returned by search. Search returns at most 20 results and does not request AI work. USAspending search results can include assistance awards and are labeled unverified; before accepting a request, the API verifies the exact generated/internal ID, award number, and `contract` category with USAspending. Grants, IDVs, missing identifiers, ambiguous raw identifiers, and unverified records are not summarized. The worker verifies again before sending data to the model.
+
+Chat also accepts the explicit commands `/summarize sam <exact award number>` and `/summarize usaspending <exact award number>`. SAM searches use the PIID; if multiple SAM records share a PIID, select the desired record in the Contract awards panel instead of using the command. General questions and ordinary award lookups never queue summaries. Pending results are viewed in the Contract awards panel; repeating a command returns the current cached summary once ready.
+
+The cache is keyed by source and database ID. Its freshness hash covers the bounded source snapshot sent to the model, not ingestion timestamps. Prompt and model version changes also invalidate it. Award facts are displayed separately from the AI narrative, which may contain mistakes and should be checked against the source. Deploy the SQL project or review and apply the [incremental SQL script](../Database/contract-summaries.sql) before deploying the API and worker; do not run both deployment methods for the same change.
 
 ### User and company profiles
 

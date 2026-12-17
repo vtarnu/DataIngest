@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AccountInfo } from '@azure/msal-browser';
 import { AssistantApiService } from './assistant-api.service';
@@ -8,6 +8,9 @@ import { AuthService } from './auth.service';
 import { IdentityProfileService } from './identity-profile.service';
 import {
   AdminCompanySummary,
+  AwardSearchResult,
+  AwardSource,
+  ContractAward,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
@@ -22,7 +25,7 @@ import {
   styleUrl: './dashboard.scss',
   templateUrl: './dashboard.html',
 })
-export class Dashboard implements OnInit {
+export class Dashboard implements OnInit, OnDestroy {
   account: AccountInfo | null = null;
   accountNameOverride: string | null = null;
   accountSurnameOverride: string | null = null;
@@ -49,6 +52,19 @@ export class Dashboard implements OnInit {
   isUpdatingSubscription = false;
   isCheckingAssistantStatus = false;
   isAsking = false;
+  awardSource: AwardSource = 'sam';
+  awardPrefix = '';
+  awardResults: AwardSearchResult[] = [];
+  selectedAward: ContractAward | null = null;
+  awardError = '';
+  awardSearchPerformed = false;
+  isSearchingAwards = false;
+  isLoadingAward = false;
+  isRequestingSummary = false;
+  summaryPollingStopped = false;
+  private awardRequestVersion = 0;
+  private summaryPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
 
   constructor(
     readonly auth: AuthService,
@@ -101,12 +117,112 @@ export class Dashboard implements OnInit {
       if (this.account) {
         await this.loadDashboard();
       }
+
     } catch (error) {
       this.errorMessage = this.describeError(error);
     } finally {
       this.isLoading = false;
       this.changeDetector.markForCheck();
     }
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.stopSummaryPolling();
+  }
+
+  async searchAwards(): Promise<void> {
+    const prefix = this.awardPrefix.trim();
+    if (prefix.length < 3 || prefix.length > 300) return;
+    this.stopSummaryPolling();
+    this.selectedAward = null;
+    this.awardResults = [];
+    this.awardError = '';
+    this.awardSearchPerformed = false;
+    this.isSearchingAwards = true;
+    const version = this.awardRequestVersion;
+    try {
+      const results = await this.api.searchAwards(this.awardSource, prefix);
+      if (version !== this.awardRequestVersion || this.destroyed) return;
+      this.awardResults = results;
+      this.awardSearchPerformed = true;
+    } catch (error) {
+      if (version === this.awardRequestVersion && !this.destroyed) this.awardError = this.describeError(error);
+    } finally {
+      if (version === this.awardRequestVersion && !this.destroyed) {
+        this.isSearchingAwards = false;
+        this.changeDetector.markForCheck();
+      }
+    }
+  }
+
+  async selectAward(result: AwardSearchResult): Promise<void> {
+    this.stopSummaryPolling();
+    this.selectedAward = null;
+    this.awardError = '';
+    this.isLoadingAward = true;
+    const version = this.awardRequestVersion;
+    try {
+      await this.refreshAward(result.source, result.id, version, 0);
+    } catch (error) {
+      if (version === this.awardRequestVersion && !this.destroyed) this.awardError = this.describeError(error);
+    } finally {
+      if (version === this.awardRequestVersion && !this.destroyed) {
+        this.isLoadingAward = false;
+        this.changeDetector.markForCheck();
+      }
+    }
+  }
+
+  async requestSummary(): Promise<void> {
+    const award = this.selectedAward?.award;
+    if (!award) return;
+    this.stopSummaryPolling();
+    const version = this.awardRequestVersion;
+    this.isRequestingSummary = true;
+    this.awardError = '';
+    try {
+      await this.api.requestContractSummary(award.source, award.id);
+      if (version === this.awardRequestVersion && !this.destroyed)
+        await this.refreshAward(award.source, award.id, version, 0);
+    } catch (error) {
+      if (version === this.awardRequestVersion && !this.destroyed) this.awardError = this.describeError(error);
+    } finally {
+      if (version === this.awardRequestVersion && !this.destroyed) {
+        this.isRequestingSummary = false;
+        this.changeDetector.markForCheck();
+      }
+    }
+  }
+
+  private async refreshAward(source: AwardSource, id: string, version: number, polls: number): Promise<void> {
+    const result = await this.api.getContractAward(source, id);
+    if (version !== this.awardRequestVersion || this.destroyed) return;
+    this.selectedAward = result;
+    const pending = result.summary.status === 'queued' || result.summary.status === 'processing';
+    this.summaryPollingStopped = pending && polls >= 30;
+    if (pending && !this.summaryPollingStopped) {
+      this.summaryPollTimer = setTimeout(() => {
+        this.refreshAward(source, id, version, polls + 1).catch(error => {
+          if (version === this.awardRequestVersion && !this.destroyed) {
+            this.awardError = this.describeError(error);
+            this.summaryPollingStopped = true;
+            this.changeDetector.markForCheck();
+          }
+        });
+      }, 10000);
+    }
+    this.changeDetector.markForCheck();
+  }
+
+  private stopSummaryPolling(): void {
+    this.awardRequestVersion++;
+    if (this.summaryPollTimer !== null) clearTimeout(this.summaryPollTimer);
+    this.summaryPollTimer = null;
+    this.summaryPollingStopped = false;
+    this.isSearchingAwards = false;
+    this.isLoadingAward = false;
+    this.isRequestingSummary = false;
   }
 
   async signIn(): Promise<void> {

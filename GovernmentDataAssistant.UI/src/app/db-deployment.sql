@@ -407,6 +407,8 @@ CREATE TABLE [dbo].[ContractAwardsRaw] (
     [ImportedUtc] DATETIME2 (7)    NOT NULL,
     PRIMARY KEY CLUSTERED ([Id] ASC)
 );
+GO
+CREATE NONCLUSTERED INDEX [IX_ContractAwardsRaw_ContractId] ON [dbo].[ContractAwardsRaw] ([ContractId], [ImportedUtc]);
 
 
 GO
@@ -475,6 +477,32 @@ CREATE UNIQUE NONCLUSTERED INDEX [UX_ContractAwards_ContractId]
     ON [dbo].[ContractAwards]([ContractId] ASC);
 
 
+GO
+CREATE NONCLUSTERED INDEX [IX_ContractAwards_Piid] ON [dbo].[ContractAwards] ([Piid], [ContractId]);
+GO
+PRINT N'Creating Table [dbo].[ContractSummaries]...';
+GO
+CREATE TABLE [dbo].[ContractSummaries] (
+    [Source] VARCHAR (12) NOT NULL,
+    [AwardId] UNIQUEIDENTIFIER NOT NULL,
+    [Status] VARCHAR (12) NOT NULL,
+    [SourceHash] VARBINARY (32) NULL,
+    [PromptVersion] NVARCHAR (100) NULL,
+    [ModelVersion] NVARCHAR (200) NULL,
+    [Summary] NVARCHAR (MAX) NULL,
+    [GeneratedUtc] DATETIME2 (7) NULL,
+    [RequestedUtc] DATETIME2 (7) NOT NULL,
+    [LeaseId] UNIQUEIDENTIFIER NULL,
+    [LeaseUntilUtc] DATETIME2 (7) NULL,
+    [Attempts] INT NOT NULL,
+    CONSTRAINT [PK_ContractSummaries] PRIMARY KEY CLUSTERED ([Source], [AwardId]),
+    CONSTRAINT [CK_ContractSummaries_Source] CHECK ([Source] IN ('sam', 'usaspending')),
+    CONSTRAINT [CK_ContractSummaries_Status] CHECK ([Status] IN ('queued', 'processing', 'ready', 'failed')),
+    CONSTRAINT [CK_ContractSummaries_Attempts] CHECK ([Attempts] >= 0)
+);
+GO
+CREATE NONCLUSTERED INDEX [IX_ContractSummaries_Queue] ON [dbo].[ContractSummaries] ([Status], [RequestedUtc])
+    INCLUDE ([LeaseUntilUtc], [Attempts]);
 GO
 PRINT N'Creating Table [dbo].[OpportunitiesRaw]...';
 
@@ -921,6 +949,9 @@ CREATE TABLE [dbo].[SpendingAwardsRaw] (
 );
 
 
+GO
+CREATE NONCLUSTERED INDEX [IX_SpendingAwardsRaw_AwardId] ON [dbo].[SpendingAwardsRaw] ([AwardId])
+    INCLUDE ([GeneratedAwardId], [ImportedUtc]);
 GO
 PRINT N'Creating Table [dbo].[AIOpportunityEmbeddings]...';
 

@@ -69,3 +69,37 @@ export interface EmailSubscription {
 export interface AssistantAnswer {
   answer: string;
 }
+
+export type AwardSource = 'sam' | 'usaspending';
+
+export interface AwardSearchResult {
+  source: AwardSource;
+  id: string;
+  awardNumber: string;
+  recordKey: string | null;
+  agency: string | null;
+  vendor: string | null;
+}
+
+export interface ContractAward {
+  award: AwardSearchResult & {
+    generatedId: string | null;
+    description: string | null;
+    amount: string | null;
+    potentialAmount: string | null;
+    signedDate: string | null;
+    startDate: string | null;
+    endDate: string | null;
+    naics: string | null;
+    psc: string | null;
+    competition: string | null;
+    setAside: string | null;
+    productOrService: string | null;
+  };
+  summary: {
+    status: 'not_requested' | 'queued' | 'processing' | 'ready' | 'failed' | 'stale';
+    summary: string | null;
+    generatedUtc: string | null;
+    modelVersion: string | null;
+  };
+}

@@ -339,6 +339,99 @@
         </section>
       }
     </div>
+    <section class="panel contract-summary-panel" aria-labelledby="contract-summary-heading">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Contract awards</p>
+          <h2 id="contract-summary-heading">Find an award and request a summary</h2>
+        </div>
+      </div>
+      <p>Search by the beginning of an award number. Summaries are generated only when you request one.</p>
+      <p class="small-copy">In chat, use <code>/summarize sam AWARD-NUMBER</code> or <code>/summarize usaspending AWARD-NUMBER</code> to explicitly request a summary.</p>
+      <form #awardSearchForm="ngForm" (ngSubmit)="searchAwards()">
+        <label for="award-source">Source</label>
+        <select id="award-source" name="awardSource" [(ngModel)]="awardSource" [disabled]="isSearchingAwards">
+          <option value="sam">SAM.gov</option>
+          <option value="usaspending">USAspending.gov</option>
+        </select>
+        <label for="award-prefix">Award number</label>
+        <input id="award-prefix" name="awardPrefix" [(ngModel)]="awardPrefix" minlength="3" maxlength="300" required>
+        <button class="button button-quiet" type="submit"
+          [disabled]="awardSearchForm.invalid || awardPrefix.trim().length < 3 || isSearchingAwards">
+          @if (isSearchingAwards) { Searching… } @else { Search awards }
+        </button>
+      </form>
+      @if (awardError) {
+        <p class="notice notice-error" role="alert">{{ awardError }}</p>
+      }
+      @if (awardSearchPerformed && awardResults.length === 0) {
+        <p role="status">No awards found. Try a different award number prefix.</p>
+      }
+      @if (awardResults.length > 0) {
+        <p>Showing up to 20 results. USAspending results are verified as contracts when a summary is requested.</p>
+        <ul>
+          @for (result of awardResults; track result.id) {
+            <li>
+              <button type="button" class="button button-quiet" (click)="selectAward(result)">
+                {{ result.awardNumber }} — {{ result.vendor || 'Vendor unavailable' }}
+              </button>
+              @if (result.recordKey) { <span>Record: {{ result.recordKey }}</span> }
+              @if (result.agency) { <span>{{ result.agency }}</span> }
+            </li>
+          }
+        </ul>
+      }
+      @if (isLoadingAward) { <p role="status">Loading award…</p> }
+      @if (selectedAward; as selected) {
+        <div class="answer-box">
+          <h3>{{ selected.award.awardNumber }}</h3>
+          @if (selected.award.recordKey) { <p>Source record: {{ selected.award.recordKey }}</p> }
+          <p>
+            Source:
+            @if (selected.award.source === 'sam') {
+              <a href="https://sam.gov/" target="_blank" rel="noopener noreferrer">SAM.gov</a>
+            } @else {
+              <a href="https://www.usaspending.gov/" target="_blank" rel="noopener noreferrer">USAspending.gov</a>
+              <span> (award type unverified until a summary is requested)</span>
+            }
+          </p>
+          <p>Agency: {{ selected.award.agency || 'Not available' }}</p>
+          <p>Vendor or recipient: {{ selected.award.vendor || 'Not available' }}</p>
+          <p>Source description: {{ selected.award.description || 'Not available' }}</p>
+          @if (selected.award.productOrService) { <p>Product or service: {{ selected.award.productOrService }}</p> }
+          @if (selected.award.amount !== null) { <p>Recorded amount: ${{ selected.award.amount }}</p> }
+          @if (selected.award.potentialAmount !== null) { <p>Recorded potential amount: ${{ selected.award.potentialAmount }}</p> }
+          @if (selected.award.signedDate) { <p>Signed: {{ selected.award.signedDate }}</p> }
+          @if (selected.award.startDate) { <p>Start: {{ selected.award.startDate }}</p> }
+          @if (selected.award.endDate) { <p>Recorded end date: {{ selected.award.endDate }}</p> }
+          @if (selected.award.naics) { <p>NAICS: {{ selected.award.naics }}</p> }
+          @if (selected.award.psc) { <p>PSC: {{ selected.award.psc }}</p> }
+          @if (selected.award.competition) { <p>Competition: {{ selected.award.competition }}</p> }
+          @if (selected.award.setAside) { <p>Set-aside: {{ selected.award.setAside }}</p> }
+          <h4>AI-generated summary</h4>
+          @switch (selected.summary.status) {
+            @case ('ready') {
+              <p>{{ selected.summary.summary }}</p>
+              <p class="small-copy">Generated {{ selected.summary.generatedUtc | date:'medium' }}. Verify AI summaries against the source.</p>
+            }
+            @case ('queued') { <p role="status">Summary queued.</p> }
+            @case ('processing') { <p role="status">Summary is being generated.</p> }
+            @case ('failed') { <p>Summary generation failed. You can try again.</p> }
+            @case ('stale') { <p>The award changed since the previous summary. Request an updated summary.</p> }
+            @default { <p>No summary has been requested.</p> }
+          }
+          @if (summaryPollingStopped) {
+            <p>Automatic status checks stopped. Refresh to check again.</p>
+            <button type="button" class="button button-quiet" (click)="selectAward(selected.award)">Refresh status</button>
+          }
+          @if (selected.summary.status !== 'queued' && selected.summary.status !== 'processing' && selected.summary.status !== 'ready') {
+            <button type="button" class="button button-primary" [disabled]="isRequestingSummary" (click)="requestSummary()">
+              @if (isRequestingSummary) { Requesting… } @else { Request summary }
+            </button>
+          }
+        </div>
+      }
+    </section>
   }
 </main>
 

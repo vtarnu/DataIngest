@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityScores;
@@ -91,6 +92,14 @@ public sealed class OpportunityScoreWorker(
                         "Company profile changed while scoring company {CompanyId} and opportunity {OpportunityId}; discarding the current batch and retrying with fresh profile data.",
                         input.CompanyId,
                         input.OpportunityId);
+                    afterCompanyId = null;
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
+                }
+                catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    logger.LogWarning("Azure OpenAI is rate limited; pausing opportunity scoring before retrying pending records.");
                     afterCompanyId = null;
                     afterOpportunityId = null;
                     await timer.WaitForNextTickAsync(stoppingToken);

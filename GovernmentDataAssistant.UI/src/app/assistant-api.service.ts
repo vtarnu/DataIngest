@@ -4,6 +4,9 @@ import { firstValueFrom } from 'rxjs';
 import {
   AdminCompanySummary,
   AssistantAnswer,
+  AwardSearchResult,
+  AwardSource,
+  ContractAward,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
@@ -80,6 +83,28 @@ export class AssistantApiService {
     return firstValueFrom(this.http.post<AssistantAnswer>(
       this.url('/api/assistant/ask'),
       { question, companyProfileId, adminCompanyId },
+      await this.options(),
+    ));
+  }
+
+  async searchAwards(source: AwardSource, prefix: string): Promise<AwardSearchResult[]> {
+    return firstValueFrom(this.http.get<AwardSearchResult[]>(
+      this.url(`/api/contract-summaries/awards?source=${encodeURIComponent(source)}&prefix=${encodeURIComponent(prefix)}`),
+      await this.options(),
+    ));
+  }
+
+  async getContractAward(source: AwardSource, id: string): Promise<ContractAward> {
+    return firstValueFrom(this.http.get<ContractAward>(
+      this.url(`/api/contract-summaries/awards/${encodeURIComponent(source)}/${encodeURIComponent(id)}`),
+      await this.options(),
+    ));
+  }
+
+  async requestContractSummary(source: AwardSource, id: string): Promise<void> {
+    await firstValueFrom(this.http.post(
+      this.url(`/api/contract-summaries/awards/${encodeURIComponent(source)}/${encodeURIComponent(id)}/request`),
+      null,
       await this.options(),
     ));
   }

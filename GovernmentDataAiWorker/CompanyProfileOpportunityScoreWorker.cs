@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityScores;
 using GovernmentDataAiWorker.Services;
@@ -88,6 +89,14 @@ public sealed class CompanyProfileOpportunityScoreWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    logger.LogWarning("Azure OpenAI is rate limited; pausing company-profile scoring before retrying pending records.");
+                    afterCompanyProfileId = null;
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (Exception exception)
                 {
