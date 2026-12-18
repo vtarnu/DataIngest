@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityProfiles;
 using GovernmentDataAiWorker.Models.Shared;
 using GovernmentDataAiWorker.Services;
+using AiUsage;
 
 namespace GovernmentDataAiWorker;
 
@@ -60,6 +61,13 @@ public sealed class OpportunityProfileWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (AiUsageUnavailableException exception)
+                {
+                    logger.LogWarning("Opportunity profiling deferred: {Reason}", exception.Message);
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (Exception exception)
                 {

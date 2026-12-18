@@ -1,0 +1,11 @@
+@baseUrl = http://localhost:58871
+@token = replace-with-access-token
+@companyProfileId = 00000000-0000-0000-0000-000000000000
+
+### Get analysis status for a company profile accessible to the signed-in user
+GET {{baseUrl}}/api/company-profiles/{{companyProfileId}}/analysis
+Authorization: Bearer {{token}}
+
+### Request or retry analysis; repeating while active does not create another request
+POST {{baseUrl}}/api/company-profiles/{{companyProfileId}}/analysis
+Authorization: Bearer {{token}}

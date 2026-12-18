@@ -15,7 +15,7 @@ The ingestion API searches Grants.gov for `posted` opportunities every 12 hours.
 1. A user signs up/signs in through the configured Microsoft Entra External ID user flow. The Angular UI obtains an access token for the API and sends it as a bearer token.
 2. The API validates the token signature, issuer, audience, lifetime, and the `assistant.access` delegated scope.
 3. On the first authenticated API request, the API provisions an application user from the trusted token issuer/subject pair. Company access is granted through active memberships in `CompanyProfileUsers`.
-4. Regular users can ask general government-contracting questions without a company profile. Company-specific data tools are available only for company profiles to which the user has an active membership. Declared capabilities are the primary match signal when present; linked UEI-derived award evidence is corroborating context. If declared capabilities are absent, matching uses the linked government-award profile.
+4. Regular users can ask general questions without a company profile. Company-specific data tools require active membership. Selective scoring uses NAICS or declared capabilities, with linked government-award evidence when available.
 5. An administrator app role, emitted in the signed `roles` access-token claim, enables the protected administrator company list and selection of any ingested AI company profile. Admin queries remain limited to the selected company's supported stored-procedure data; they do not enable arbitrary database access.
 
 ## Microsoft Entra External ID setup
@@ -25,7 +25,7 @@ The ingestion API searches Grants.gov for `posted` opportunities every 12 hours.
 3. Configure `public/app-config.json` with the SPA's client ID, the tenant authority (`https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0`), and the API scope (`api://<api-app-id>/assistant.access`). Configure the API's `Authentication:Authority` to the same authority and `Authentication:Audience` to the audience actually emitted in access tokens. Before deployment, inspect a token and confirm `iss`, `aud`, and `scp` match these settings.
 4. To grant administrator access, define an app role on the API registration with value `admin`, allow the appropriate user/group member type, and assign it only to trusted administrator accounts through the corresponding enterprise application. The resulting signed API access token must contain `"roles": ["admin"]`. Configure `Authentication:AdminRoleClaim` as `roles` and `Authentication:AdminRoleName` as `admin`. The UI's admin flag is for display only; authorization is enforced by the API. Never accept a client-supplied role.
 
-The API provisions users from the trusted token `sub` and `iss` pair and reads available `email`, `emails`, or `preferred_username` claims. This deployment treats a supplied email as verified because its configured External ID flow requires verification during registration and email changes. If you change the identity provider or allow sign-in/account changes through another flow, revisit this assumption before deployment. A user can create a company profile through `POST /api/company-profiles`; SAM UEI is optional and verified when supplied. The creator receives the `Owner` membership. Company access for regular users is always checked against active memberships.
+The API provisions users from the trusted token `sub` and `iss` pair and reads available `email`, `emails`, or `preferred_username` claims. This deployment treats a supplied email as verified because its configured External ID flow requires verification during registration and email changes. If you change the identity provider or allow sign-in/account changes through another flow, revisit this assumption before deployment. A user can create a company profile through `POST /api/company-profiles`; an active, verified SAM UEI and either NAICS or capabilities are required. The creator receives the `Owner` membership. Company access for regular users is always checked against active memberships.
 
 ## Logging
 
@@ -47,6 +47,8 @@ For local development, configure `Authentication:Authority` and `Authentication:
 - `AzureOpenAI__ApiKey` — secret from a secure provider.
 - `AzureOpenAI__DeploymentName` — deployed chat model supporting tool/function calling.
 - `ContractSummaries__ModelVersion` — optional summary model/version label; defaults to `AzureOpenAI__DeploymentName`. Set the same value in the API and worker, and change it when the model behind a deployment changes.
+- `OpportunityAi__ModelVersion` — optional opportunity-model version, defaulting to `AzureOpenAI__DeploymentName`; keep it identical in the API and worker.
+- `ProfileAi__ModelVersion` — optional company/agency model version, defaulting to `AzureOpenAI__DeploymentName`; keep it identical in the API and worker.
 - `SAM_API_KEY` — SAM.gov API key from a secure configuration provider, required to verify UEIs.
 - `AzureCommunicationServices__Endpoint` — HTTPS endpoint of an Azure Communication Services resource connected to a verified Email Communication Services domain.
 - `EmailDigest__SenderAddress` — sender address authorized on that verified domain.
@@ -60,7 +62,7 @@ Azure OpenAI content filters are controlled by the Azure deployment's content-fi
 
 ## API
 
-`POST /api/assistant/ask` requires a bearer token with the configured API permission. A request without a company ID gets a general procurement answer with no database tools. A regular user's company profile is resolved through active database membership; declared capabilities enable profile-specific scoring even without a linked UEI. Profiles without declared capabilities use their linked AI company profile. An admin can instead select an existing ingested AI company profile using `adminCompanyId`. The API checks the signed admin role claim and verifies the selected company exists before enabling company-data tools.
+`POST /api/assistant/ask` requires a bearer token with the configured API permission. A request without a company ID gets a general procurement answer with no database tools. A regular user's company profile is resolved through active database membership. An admin can instead select an existing ingested AI company profile using `adminCompanyId`.
 
 ```json
 {
@@ -77,6 +79,10 @@ Response:
 
 Questions are limited to 4000 characters. The endpoint allows up to 20 requests per authenticated subject per minute. There is no conversation ID or server-side history yet; the UI may present its own turn context, but each API call is evaluated without stored prior turns.
 
+`GET /api/opportunities?companyProfileId={id}&query=...` returns up to 20 open opportunity facts and any current company-specific score without making an AI request. The caller must be an active member of the selected company. Unscored, queued, processing, failed and stale statuses are distinct from a score of zero.
+
+The shared SQL usage ledger limits participating chat and embedding requests across the API and worker. It is an estimate, not an Azure billing cap; see the [worker README](../GovernmentDataAiWorker/README.md).
+
 ### Contract summaries
 
 Authenticated users can search award-number prefixes with `GET /api/contract-summaries/awards?source=sam&prefix=...`, read an award and summary status with `GET /api/contract-summaries/awards/{source}/{id}`, and explicitly queue generation with `POST /api/contract-summaries/awards/{source}/{id}/request`. The source is `sam` or `usaspending`; IDs are database GUIDs returned by search. Search returns at most 20 results and does not request AI work. USAspending search results can include assistance awards and are labeled unverified; before accepting a request, the API verifies the exact generated/internal ID, award number, and `contract` category with USAspending. Grants, IDVs, missing identifiers, ambiguous raw identifiers, and unverified records are not summarized. The worker verifies again before sending data to the model.
@@ -85,29 +91,35 @@ Chat also accepts the explicit commands `/summarize sam <exact award number>` an
 
 The cache is keyed by source and database ID. Its freshness hash covers the bounded source snapshot sent to the model, not ingestion timestamps. Prompt and model version changes also invalidate it. Award facts are displayed separately from the AI narrative, which may contain mistakes and should be checked against the source. Deploy the SQL project or review and apply the [incremental SQL script](../Database/contract-summaries.sql) before deploying the API and worker; do not run both deployment methods for the same change.
 
+### SAM recompete analysis
+
+`GET /api/contract-recompetes/awards/sam/{id}` returns status and facts; `POST /api/contract-recompetes/awards/sam/{id}/request` explicitly queues analysis. The source hash and model version determine whether a cached estimate is current. An estimate is not a guaranteed recompete. USAspending recompete analysis is not supported.
+
 ### User and company profiles
 
 All of these endpoints require the configured bearer-token scope:
 
 - `GET /api/users/me` — provision or retrieve the signed-in user and list their company profiles.
+- `GET /api/company-profiles/{companyProfileId}/analysis` — report the current company analysis request to an active member.
+- `POST /api/company-profiles/{companyProfileId}/analysis` — request or retry analysis; an active request is not duplicated. A profile needing SAM verification or NAICS/capabilities returns `409 Conflict`.
 - `GET /api/company-profiles` and `GET /api/company-profiles/{id}` — list or read profiles available through active memberships.
-- `POST /api/company-profiles` — create a profile; `samUei` may be omitted or null.
-- `PUT /api/company-profiles/{id}` — update a profile; include `samUei` explicitly, using null to unlink SAM.
+- `POST /api/company-profiles` — create a profile with a verified active `samUei` and NAICS or capabilities.
+- `PUT /api/company-profiles/{id}` — update a profile with a verified active `samUei` and NAICS or capabilities.
 - `POST /api/company-profiles/verify-sam` — check a UEI against SAM.gov.
 - `GET /api/email-subscriptions/{companyProfileId}` — read the signed-in user's daily digest setting for an accessible company profile.
 - `PUT /api/email-subscriptions/{companyProfileId}` with `{ "enabled": true, "includeGrants": true }` or `{ "enabled": false }` — subscribe or unsubscribe. `includeGrants` is optional and defaults to false for existing subscriptions, preserving contract-only delivery. Enabling requires a verified email claim and configured Azure email delivery.
-- `POST /api/email-subscriptions/{companyProfileId}/send-now` — immediately submit the signed-in user's enabled digest for an accessible company profile. The recipient is taken from the verified identity; callers cannot supply an email address. A recent successful send or failed attempt returns `409 Conflict` during the existing cooldown.
+- `POST /api/email-subscriptions/{companyProfileId}/send-now` — submit the signed-in user's enabled digest for a new completed company analysis. The recipient is taken from the verified identity; callers cannot supply an email address. No new completed analysis or an active send cooldown returns `409 Conflict`.
 
-Daily email digests include up to five current AI-scored opportunity matches for the selected company profile. When the profile has declared capabilities, the digest uses its profile-specific scores; otherwise it uses the linked government-award profile's scores. Grant matches are opt-in per subscription; the recipient is derived from the authenticated user's verified email and cannot be supplied by callers. The background service runs after the configured UTC hour, sends through Azure Communication Services Email using `DefaultAzureCredential`, and records successful sends for daily throttling. Assign the API's managed identity the least-privileged Azure RBAC role that permits Email sending on the Communication Services resource, and connect a verified email domain. Failed sends are logged and retried after the database claim cooldown. The manual send endpoint bypasses the scheduled hour but uses the same atomic claim and cooldown rules, and only targets the authenticated user's subscription. The API host must remain running for the in-process scheduler; for hosting that can sleep or scale to zero, move the scheduled sender to an always-on Azure Functions timer or equivalent scheduler.
+For each new completed company request, the daily digest includes up to five current opportunities scored for that request; cached scores from earlier requests are not included. It may contain no opportunities if no new current scores were produced. Grant matches are opt-in per subscription; the recipient is derived from the authenticated user's verified email. The background service runs after the configured UTC hour, sends through Azure Communication Services Email using `DefaultAzureCredential`, and records the claimed request version after a successful send. Assign the API's managed identity the least-privileged Azure RBAC role that permits Email sending, and connect a verified email domain. Failed sends are logged and retried after the database claim cooldown. Changing preferences does not cancel an email already being sent. If email delivery succeeds but confirmation cannot be saved, a retry can send a duplicate.
 
-The API ignores no client-provided registration flag because the request models do not expose one: `IsSAMRegistered` is derived from the stored SAM verification, and `SamVerificationCurrent` indicates whether that verification is less than 24 hours old. A profile can exist without a SAM link. If it has declared capabilities, it can be used for personalized assistant queries without a UEI; if it has no declared capabilities, a linked `AICompanyProfiles` record is required for matching.
+The request models do not expose a client-provided registration flag: `IsSAMRegistered` is derived from the stored SAM verification, and `SamVerificationCurrent` indicates whether that verification is less than 24 hours old. Older profiles without a current verification must be edited before requesting analysis.
 
 ## Available tools and data
 
 The agent may call only these functions:
 
 - `search_opportunities` — current contract and grant opportunities, optionally filtered by `opportunityKind`, with current profile-specific or shared fit scores and AI profiles (`AIOpportunityProfiles`).
-- `get_opportunity_details` — detail and score rationale for an opportunity only when the selected profile has a current score for it.
+- `get_opportunity_details` — source facts and, when available, current score rationale.
 - `get_company_profile` — the selected user's declared profile and any linked government-award evidence, or the selected admin AI company profile.
 - `get_agency_recommendations` — recommendations for the selected company's linked AI profile.
 - `search_competitors` — observed competitor profiles intersecting the linked AI profile's preferred NAICS (`AICompetitorProfiles`).
@@ -118,7 +130,19 @@ Every company-data function is a fixed stored-procedure call with parameterized 
 
 ## Database deployment and permissions
 
-Build and publish the SQL project at `C:\Users\vtarn\source\repos\DataIngestionDB\DataIngestion\DataIngestion.sqlproj` before running the API. It contains the application `Users`, `SamEntities`, `CompanyProfiles`, `CompanyProfileUsers`, and `AiEmailSubscriptions` tables plus the `usp_Assistant_*` procedures used for user provisioning, verified SAM links, membership-scoped profile CRUD, AI-profile resolution, email delivery, and the admin-only bounded AI-company catalog. The `Opportunities` table identifies source system and opportunity kind; `GrantsGovOpportunityDetails` stores Grants.gov eligibility, funding, assistance listings, and source payloads. Grant records reuse the AI opportunity-profile and scoring tables. The profile-specific scoring deployment adds `CompanyProfileOpportunityScores`, its pending/upsert procedures, `usp_Assistant_GetUserCompanyProfile`, and updates assistant opportunity search/details and digest procedures. Deploy the full SQL project, including the grant ingestion procedures, grant-aware queue/search procedures, and the subscription `IncludeGrants` column, before enabling grant ingestion or email preferences. The two admin catalog procedures are maintained in that separate SQL project and must be deployed before enabling administrator access. Deploy the dacpac through your normal database release process. Existing `AssistantUserCompanyAccess` objects remain for compatibility but are no longer used by this self-service flow.
+The separate SQL project contains the application schema and procedures. The checked-in UI SQL mirror is not yet updated for the cost-control work. An Azure SQL rehearsal upgraded an extracted legacy schema with 100 synthetic rows in each rebuilt table; data preservation, full-text selection, request fencing, email claims, and a no-change repeat deployment plan passed. A deleted test database was also restored through the Azure portal; expected fixture data and full-text search were verified. This does not verify a production restore. This implementation is not ready to deploy: production recovery planning, representative-scale, authenticated UI, live-email, and coordinated deployment validation remain. The worker now handles company requests rather than running global company, competitor, and agency sweeps. Existing unhashed results require regeneration. Existing `AssistantUserCompanyAccess` objects remain for compatibility but are no longer used by this self-service flow.
+
+### Upgrade checklist
+
+1. Rehearse the current SQL project against an isolated copy of the target schema and representative data. Confirm Azure SQL point-in-time recovery is available, and test the restore procedure separately before scheduling production changes.
+2. Plan a maintenance window and stop the old workers, API writes, and ingestion writes before changing the schema. The generated plan rebuilds `AICompetitorProfiles`, `AiEmailSubscriptions`, and `CompanyProfileOpportunityScores`, creates indexes and persisted computed columns, and changes procedure signatures. Rebuilds can lock tables and need additional space; the deployment is not guaranteed to roll back as one transaction.
+3. Build the separate SQL project and generate a fresh SqlPackage deployment report and script against the actual target. Review the exact changes and warnings before applying them. The rehearsal used `BlockOnPossibleDataLoss=True`, `DropObjectsNotInSource=False`, and `ScriptDatabaseOptions=False`; these settings do not replace reviewing the plan or testing recovery. Do not deploy the checked-in UI SQL mirror.
+4. After the approved schema upgrade, apply [the AI usage seed](../Database/ai-usage-policy.sql) with deployment names and prices verified against the actual Azure deployments. It does not update existing policy or price rows. Ensure the API and worker have the required SQL permissions and matching model-version settings.
+5. Confirm the full-text index on `dbo.Opportunities` is active and its initial population is complete, then verify a known indexed term with a full-text query. Full-text population is asynchronous. Validate data, constraints, application health, and company-scoped analysis before allowing traffic and restarting ingestion.
+6. Deploy matching API and worker versions together; use one worker instance until multi-instance behavior is validated. Existing results without the new hashes or versions are treated as stale and regenerated on request. If the upgrade fails, stop and follow the tested recovery plan rather than restarting older applications against a partially upgraded schema.
+
+Capacity testing is still required: a synthetic 100-company concurrent shortlist test with 10,000 indexed opportunities took approximately 62 seconds on a two-vCore test database. It measured database scheduling only, not complete AI processing or production-scale data.
+Some check constraints and the vendor-prefix computed column deliberately use SQL Server's normalized expression form to prevent unnecessary repeat-deployment changes; preserve that form when editing them.
 
 Use a dedicated SQL identity for the API. Grant `EXECUTE` only on the `usp_Assistant_*` procedures required by this API and the minimum table permissions needed by the existing assistant data access; do not grant unrestricted write access. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for database, SAM.gov, and Azure OpenAI credentials where supported.
 

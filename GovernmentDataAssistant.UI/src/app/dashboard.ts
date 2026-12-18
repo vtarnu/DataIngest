@@ -11,9 +11,12 @@ import {
   AwardSearchResult,
   AwardSource,
   ContractAward,
+  CompanyAnalysis,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
+  OpportunitySearchResult,
+  RecompeteState,
   UpdateIdentityProfileRequest,
   UpdateCompanyProfileRequest,
   UserSummary,
@@ -36,6 +39,9 @@ export class Dashboard implements OnInit, OnDestroy {
   selectedAdminCompanyId = '';
   selectedProfileId = '';
   subscription: EmailSubscription | null = null;
+  analysis: CompanyAnalysis | null = null;
+  analysisError = '';
+  isRequestingAnalysis = false;
   profileForm: CreateCompanyProfileRequest = this.emptyProfileForm();
   editProfileForm: UpdateCompanyProfileRequest = this.emptyProfileForm();
   accountNameForm: UpdateIdentityProfileRequest = { displayName: '', givenName: '', surname: '' };
@@ -52,6 +58,12 @@ export class Dashboard implements OnInit, OnDestroy {
   isUpdatingSubscription = false;
   isCheckingAssistantStatus = false;
   isAsking = false;
+  opportunityQuery = '';
+  opportunityResults: OpportunitySearchResult[] = [];
+  opportunitySearchPerformed = false;
+  opportunityError = '';
+  isSearchingOpportunities = false;
+  private opportunityRequestVersion = 0;
   awardSource: AwardSource = 'sam';
   awardPrefix = '';
   awardResults: AwardSearchResult[] = [];
@@ -61,9 +73,15 @@ export class Dashboard implements OnInit, OnDestroy {
   isSearchingAwards = false;
   isLoadingAward = false;
   isRequestingSummary = false;
+  isRequestingRecompete = false;
+  recompete: RecompeteState | null = null;
+  recompeteError = '';
   summaryPollingStopped = false;
   private awardRequestVersion = 0;
   private summaryPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private analysisPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private analysisRequestVersion = 0;
+  private subscriptionRequestVersion = 0;
   private destroyed = false;
 
   constructor(
@@ -110,6 +128,10 @@ export class Dashboard implements OnInit, OnDestroy {
     return this.profiles.find(profile => profile.id === this.selectedProfileId);
   }
 
+  hasMatchingCriteria(profile: CreateCompanyProfileRequest | UpdateCompanyProfileRequest): boolean {
+    return !!(profile.primaryNAICS?.trim() || profile.capabilities?.trim());
+  }
+
   async ngOnInit(): Promise<void> {
     try {
       await this.auth.initialize();
@@ -128,7 +150,34 @@ export class Dashboard implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.subscriptionRequestVersion++;
     this.stopSummaryPolling();
+    this.stopAnalysisPolling();
+  }
+
+  async searchOpportunities(): Promise<void> {
+    const profileId = this.selectedProfileId;
+    if (!profileId) return;
+    const version = ++this.opportunityRequestVersion;
+    this.isSearchingOpportunities = true;
+    this.opportunitySearchPerformed = false;
+    this.opportunityError = '';
+    this.opportunityResults = [];
+    try {
+      const results = await this.api.searchOpportunities(profileId, this.opportunityQuery.trim());
+      if (version === this.opportunityRequestVersion && !this.destroyed) {
+        this.opportunityResults = results;
+        this.opportunitySearchPerformed = true;
+      }
+    } catch (error) {
+      if (version === this.opportunityRequestVersion && !this.destroyed)
+        this.opportunityError = this.describeError(error);
+    } finally {
+      if (version === this.opportunityRequestVersion && !this.destroyed) {
+        this.isSearchingOpportunities = false;
+        this.changeDetector.markForCheck();
+      }
+    }
   }
 
   async searchAwards(): Promise<void> {
@@ -136,6 +185,10 @@ export class Dashboard implements OnInit, OnDestroy {
     if (prefix.length < 3 || prefix.length > 300) return;
     this.stopSummaryPolling();
     this.selectedAward = null;
+    this.recompete = null;
+    this.recompeteError = '';
+    this.isRequestingSummary = false;
+    this.isRequestingRecompete = false;
     this.awardResults = [];
     this.awardError = '';
     this.awardSearchPerformed = false;
@@ -159,6 +212,10 @@ export class Dashboard implements OnInit, OnDestroy {
   async selectAward(result: AwardSearchResult): Promise<void> {
     this.stopSummaryPolling();
     this.selectedAward = null;
+    this.recompete = null;
+    this.recompeteError = '';
+    this.isRequestingSummary = false;
+    this.isRequestingRecompete = false;
     this.awardError = '';
     this.isLoadingAward = true;
     const version = this.awardRequestVersion;
@@ -195,11 +252,45 @@ export class Dashboard implements OnInit, OnDestroy {
     }
   }
 
+  async requestRecompete(): Promise<void> {
+    const award = this.selectedAward?.award;
+    if (!award || award.source !== 'sam') return;
+    this.stopSummaryPolling();
+    const version = this.awardRequestVersion;
+    this.isRequestingRecompete = true;
+    this.recompeteError = '';
+    try {
+      await this.api.requestContractRecompete(award.id);
+      if (version === this.awardRequestVersion && !this.destroyed)
+        await this.refreshAward(award.source, award.id, version, 0);
+    } catch (error) {
+      if (version === this.awardRequestVersion && !this.destroyed) this.recompeteError = this.describeError(error);
+    } finally {
+      if (version === this.awardRequestVersion && !this.destroyed) {
+        this.isRequestingRecompete = false;
+        this.changeDetector.markForCheck();
+      }
+    }
+  }
+
   private async refreshAward(source: AwardSource, id: string, version: number, polls: number): Promise<void> {
     const result = await this.api.getContractAward(source, id);
     if (version !== this.awardRequestVersion || this.destroyed) return;
     this.selectedAward = result;
-    const pending = result.summary.status === 'queued' || result.summary.status === 'processing';
+    if (source === 'sam') {
+      try {
+        const recompete = await this.api.getContractRecompete(id);
+        if (version !== this.awardRequestVersion || this.destroyed) return;
+        this.recompete = recompete;
+        this.recompeteError = '';
+      } catch (error) {
+        if (version !== this.awardRequestVersion || this.destroyed) return;
+        this.recompete = null;
+        this.recompeteError = this.describeError(error);
+      }
+    }
+    const pending = result.summary.status === 'queued' || result.summary.status === 'processing'
+      || this.recompete?.status === 'queued' || this.recompete?.status === 'processing';
     this.summaryPollingStopped = pending && polls >= 30;
     if (pending && !this.summaryPollingStopped) {
       this.summaryPollTimer = setTimeout(() => {
@@ -320,12 +411,17 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   async onProfileChanged(): Promise<void> {
+    this.opportunityRequestVersion++;
+    this.opportunityResults = [];
+    this.opportunityError = '';
+    this.opportunitySearchPerformed = false;
+    this.isSearchingOpportunities = false;
     this.isEditingProfile = false;
     this.editProfileForm = this.emptyProfileForm();
     this.subscription = null;
     this.message = '';
     this.errorMessage = '';
-    await this.loadSubscription();
+    await Promise.all([this.loadSubscription(), this.loadAnalysis()]);
     this.changeDetector.markForCheck();
   }
 
@@ -428,52 +524,66 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   async toggleSubscription(): Promise<void> {
-    if (!this.selectedProfile || !this.subscription) {
+    if (!this.selectedProfile || !this.subscription || this.isUpdatingSubscription) {
       return;
     }
 
+    const companyId = this.selectedProfile.id;
+    const version = ++this.subscriptionRequestVersion;
+    const subscription = this.subscription;
     this.isUpdatingSubscription = true;
     this.message = '';
     this.errorMessage = '';
     try {
-      this.subscription = await this.api.setEmailSubscription(
-        this.selectedProfile.id,
-        !this.subscription.enabled,
-        this.subscription.includeGrants,
+      const updated = await this.api.setEmailSubscription(
+        companyId,
+        !subscription.enabled,
+        subscription.includeGrants,
       );
-      this.message = this.subscription.enabled
-        ? 'Daily opportunity emails are enabled for this company profile.'
-        : 'Daily opportunity emails are turned off.';
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId) {
+        this.subscription = updated;
+        this.message = updated.enabled
+          ? 'Analysis emails are enabled for this company profile.'
+          : 'Analysis emails are turned off.';
+      }
     } catch (error) {
-      this.errorMessage = this.describeError(error);
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId)
+        this.errorMessage = this.describeError(error);
     } finally {
       this.isUpdatingSubscription = false;
-      this.changeDetector.markForCheck();
+      if (!this.destroyed) this.changeDetector.markForCheck();
     }
   }
 
   async setGrantDigestPreference(includeGrants: boolean): Promise<void> {
-    if (!this.selectedProfile || !this.subscription) {
+    if (!this.selectedProfile || !this.subscription || this.isUpdatingSubscription) {
       return;
     }
 
+    const companyId = this.selectedProfile.id;
+    const version = ++this.subscriptionRequestVersion;
+    const subscription = this.subscription;
     this.isUpdatingSubscription = true;
     this.message = '';
     this.errorMessage = '';
     try {
-      this.subscription = await this.api.setEmailSubscription(
-        this.selectedProfile.id,
-        this.subscription.enabled,
+      const updated = await this.api.setEmailSubscription(
+        companyId,
+        subscription.enabled,
         includeGrants,
       );
-      this.message = includeGrants
-        ? 'Grant matches will be included in this company profile’s daily digest.'
-        : 'Grant matches will no longer be included in this company profile’s daily digest.';
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId) {
+        this.subscription = updated;
+        this.message = includeGrants
+          ? 'Grant matches will be included in this company profile’s analysis emails.'
+          : 'Grant matches will no longer be included in this company profile’s analysis emails.';
+      }
     } catch (error) {
-      this.errorMessage = this.describeError(error);
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId)
+        this.errorMessage = this.describeError(error);
     } finally {
       this.isUpdatingSubscription = false;
-      this.changeDetector.markForCheck();
+      if (!this.destroyed) this.changeDetector.markForCheck();
     }
   }
 
@@ -510,9 +620,7 @@ export class Dashboard implements OnInit, OnDestroy {
     this.errorMessage = '';
     try {
       const selectedProfile = this.selectedProfile;
-      const hasCompanyMatchingContext = !!selectedProfile
-        && (!!selectedProfile.aiCompanyProfileId || !!selectedProfile.capabilities?.trim());
-      const companyProfileId = this.user?.isAdmin || !hasCompanyMatchingContext
+      const companyProfileId = this.user?.isAdmin || !selectedProfile
         ? undefined
         : selectedProfile.id;
       const adminCompanyId = this.user?.isAdmin ? this.selectedAdminCompanyId : undefined;
@@ -541,20 +649,75 @@ export class Dashboard implements OnInit, OnDestroy {
     const preferred = this.profiles.find(profile => profile.id === preferredProfileId);
     const current = this.profiles.find(profile => profile.id === this.selectedProfileId);
     this.selectedProfileId = (preferred ?? current ?? this.profiles[0])?.id ?? '';
-    await this.loadSubscription();
+    await Promise.all([this.loadSubscription(), this.loadAnalysis()]);
+  }
+
+  private stopAnalysisPolling(): void {
+    this.analysisRequestVersion++;
+    if (this.analysisPollTimer !== null) clearTimeout(this.analysisPollTimer);
+    this.analysisPollTimer = null;
+  }
+
+  private async loadAnalysis(): Promise<void> {
+    this.stopAnalysisPolling();
+    this.analysis = null;
+    this.analysisError = '';
+    const companyId = this.selectedProfileId;
+    if (!companyId) return;
+    await this.refreshAnalysis(companyId, this.analysisRequestVersion);
+  }
+
+  async requestAnalysis(): Promise<void> {
+    const companyId = this.selectedProfileId;
+    if (!companyId || this.isRequestingAnalysis) return;
+    this.isRequestingAnalysis = true;
+    this.analysisError = '';
+    try {
+      await this.api.requestCompanyAnalysis(companyId);
+      if (!this.destroyed && this.selectedProfileId === companyId)
+        await this.loadAnalysis();
+    } catch (error) {
+      if (!this.destroyed && this.selectedProfileId === companyId)
+        this.analysisError = this.describeError(error);
+    } finally {
+      this.isRequestingAnalysis = false;
+      if (!this.destroyed) this.changeDetector.markForCheck();
+    }
+  }
+
+  private async refreshAnalysis(companyId: string, version: number): Promise<void> {
+    try {
+      const analysis = await this.api.getCompanyAnalysis(companyId);
+      if (this.destroyed || version !== this.analysisRequestVersion) return;
+      this.analysis = analysis;
+      this.analysisError = '';
+      if (analysis.status === 'queued' || analysis.status === 'processing') {
+        this.analysisPollTimer = setTimeout(() => {
+          void this.refreshAnalysis(companyId, version);
+        }, 15000);
+      }
+    } catch (error) {
+      if (this.destroyed || version !== this.analysisRequestVersion) return;
+      this.analysisError = this.describeError(error);
+    } finally {
+      if (!this.destroyed && version === this.analysisRequestVersion)
+        this.changeDetector.markForCheck();
+    }
   }
 
   private async loadSubscription(): Promise<void> {
-    if (!this.selectedProfileId) {
-      this.subscription = null;
-      return;
-    }
+    const version = ++this.subscriptionRequestVersion;
+    const companyId = this.selectedProfileId;
+    this.subscription = null;
+    if (!companyId) return;
 
     try {
-      this.subscription = await this.api.getEmailSubscription(this.selectedProfileId);
+      const subscription = await this.api.getEmailSubscription(companyId);
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId)
+        this.subscription = subscription;
     } catch (error) {
-      this.subscription = null;
-      this.errorMessage = this.describeError(error);
+      if (!this.destroyed && version === this.subscriptionRequestVersion && this.selectedProfileId === companyId)
+        this.errorMessage = this.describeError(error);
     }
   }
 

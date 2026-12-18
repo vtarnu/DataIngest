@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using ContractSummaries;
+using ContractRecompetes;
+using AiUsage;
+using GovernmentDataAssistant.Api.Middleware;
 using Azure.Communication.Email;
 using Azure.Identity;
 using GovernmentDataAssistant.Api.Assistant;
@@ -21,6 +24,7 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 });
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<AiUsageExceptionHandler>();
 
 var authentication = builder.Configuration.GetSection("Authentication").Get<AuthenticationOptions>() ?? new();
 if (!Uri.TryCreate(authentication.Authority, UriKind.Absolute, out var authorityUri)
@@ -134,8 +138,16 @@ if (allowedOrigins.Length > 0)
 
 builder.Services.AddSingleton(sp => new AssistantDataRepository(
     connectionString,
+    sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<ILogger<AssistantDataRepository>>()));
+builder.Services.AddSingleton<IOpportunitySearchService, OpportunitySearchService>();
+builder.Services.AddSingleton<ICompanyAnalysisService>(sp => new CompanyAnalysisService(
+    connectionString, sp.GetRequiredService<ILogger<CompanyAnalysisService>>()));
 builder.Services.AddSingleton(new ContractSummaryRepository(connectionString));
+builder.Services.AddSingleton(new ContractRecompeteQueue(connectionString));
+builder.Services.AddScoped<IContractRecompeteService, ContractRecompeteService>();
+builder.Services.AddSingleton(new AiUsageStore(connectionString));
+builder.Services.AddTransient<AiUsageGuard>();
 builder.Services.AddHttpClient<UsaSpendingContractVerifier>(client => client.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddScoped<IContractSummaryService, ContractSummaryService>();
 builder.Services.AddSingleton(sp => new UserCompanyRepository(
@@ -149,6 +161,7 @@ builder.Services.AddSingleton(sp => new SamEntityRepository(
     sp.GetRequiredService<ILogger<SamEntityRepository>>()));
 builder.Services.AddSingleton(sp => new EmailSubscriptionRepository(
     connectionString,
+    sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<ILogger<EmailSubscriptionRepository>>()));
 builder.Services.AddSingleton(emailDigestOptions);
 builder.Services.AddSingleton<AuthenticatedUserService>();
@@ -164,7 +177,7 @@ builder.Services.AddScoped<AssistantAgent>();
 builder.Services.AddHttpClient<IAzureOpenAiToolClient, AzureOpenAiToolClient>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
-});
+}).AddHttpMessageHandler<AiUsageGuard>();
 builder.Services.AddSingleton(TimeProvider.System);
 
 var app = builder.Build();

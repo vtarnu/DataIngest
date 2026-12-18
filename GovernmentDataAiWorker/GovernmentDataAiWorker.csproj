@@ -8,6 +8,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\AiUsage\*.cs" Link="AiUsage\%(Filename)%(Extension)" />
+    <Compile Include="..\Shared\ContractRecompetes\*.cs" Link="ContractRecompetes\%(Filename)%(Extension)" />
+    <Compile Include="..\Shared\OpportunityAi\*.cs" Link="OpportunityAi\%(Filename)%(Extension)" />
     <Compile Include="..\Shared\ContractSummaries\*.cs" Link="ContractSummaries\%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />

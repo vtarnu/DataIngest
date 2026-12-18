@@ -64,7 +64,7 @@ public sealed class DailyAiDigestBackgroundService(
                         delivery.CompanyName,
                         delivery.Opportunities,
                         cancellationToken);
-                    await repository.MarkSentAsync(delivery.SubscriptionId, cancellationToken);
+                    await repository.MarkSentAsync(delivery, cancellationToken);
                     sentCount++;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

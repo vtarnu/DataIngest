@@ -7,4 +7,7 @@ public sealed record AiAgencyRecommendation(
     int RecommendationScore,
     string RationaleJson,
     DateTime? CompanyProfileGeneratedUtc,
-    DateTime? SourceLastSyncedUtc);
+    DateTime? SourceLastSyncedUtc,
+    byte[] SourceInputHash,
+    string PromptVersion,
+    string ModelVersion);

@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityScores;
 using GovernmentDataAiWorker.Services;
+using AiUsage;
 
 namespace GovernmentDataAiWorker;
 
@@ -48,8 +49,10 @@ public sealed class CompanyProfileOpportunityScoreWorker(
                 continue;
             }
 
+            Guid? cappedCompanyId = null;
             foreach (var input in inputs)
             {
+                if (input.CompanyProfileId == cappedCompanyId) continue;
                 afterCompanyProfileId = input.CompanyProfileId;
                 afterOpportunityId = input.OpportunityId;
                 try
@@ -89,6 +92,21 @@ public sealed class CompanyProfileOpportunityScoreWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (AiUsageLimitException exception) when (exception.LimitReason == AiUsageLimitReason.Company)
+                {
+                    logger.LogInformation("Opportunity scoring deferred for company profile {CompanyProfileId}: {Reason}",
+                        input.CompanyProfileId, exception.Message);
+                    cappedCompanyId = input.CompanyProfileId;
+                    afterOpportunityId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+                }
+                catch (AiUsageUnavailableException exception)
+                {
+                    logger.LogWarning("Company-profile scoring deferred: {Reason}", exception.Message);
+                    afterCompanyProfileId = null;
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.TooManyRequests)
                 {

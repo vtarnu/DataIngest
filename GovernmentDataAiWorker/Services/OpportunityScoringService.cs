@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GovernmentDataAiWorker.Models.OpportunityScores;
+using AiUsage;
 
 namespace GovernmentDataAiWorker.Services;
 
@@ -90,7 +91,7 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
             }
         };
 
-        return await GenerateScoreAsync(source, cancellationToken);
+        return await GenerateScoreAsync(source, null, cancellationToken);
     }
 
     public async Task<AiOpportunityScoreResult> GenerateScoreAsync(
@@ -132,11 +133,12 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
             }
         };
 
-        return await GenerateScoreAsync(source, cancellationToken);
+        return await GenerateScoreAsync(source, input.CompanyProfileId, cancellationToken);
     }
 
     private async Task<AiOpportunityScoreResult> GenerateScoreAsync(
         object source,
+        Guid? companyProfileId,
         CancellationToken cancellationToken)
     {
         var sourceJson = JsonSerializer.Serialize(source, source.GetType(), JsonOptions);
@@ -171,6 +173,8 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
         };
         request.Headers.Add("api-key", apiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (companyProfileId is { } profileId)
+            request.Options.Set(AiUsageGuard.ScoreCompanyProfileId, profileId);
 
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)

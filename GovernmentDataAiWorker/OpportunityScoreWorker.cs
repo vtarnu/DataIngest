@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.OpportunityScores;
 using GovernmentDataAiWorker.Services;
+using AiUsage;
 
 namespace GovernmentDataAiWorker;
 
@@ -85,6 +86,14 @@ public sealed class OpportunityScoreWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (AiUsageUnavailableException exception)
+                {
+                    logger.LogWarning("Opportunity scoring deferred: {Reason}", exception.Message);
+                    afterCompanyId = null;
+                    afterOpportunityId = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (SqlException exception) when (exception.Number == 50047)
                 {

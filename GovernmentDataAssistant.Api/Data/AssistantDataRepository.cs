@@ -1,10 +1,12 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
+using OpportunityAi;
 
 namespace GovernmentDataAssistant.Api.Data;
 
 public sealed class AssistantDataRepository(
     string connectionString,
+    IConfiguration configuration,
     ILogger<AssistantDataRepository> logger)
 {
     public async Task<Guid?> GetCompanyIdAsync(string issuer, string subject, CancellationToken cancellationToken)
@@ -55,6 +57,7 @@ public sealed class AssistantDataRepository(
             command.Parameters.Add(new SqlParameter("@Recommendation", SqlDbType.NVarChar, 50) { Value = (object?)recommendation ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@OpportunityKind", SqlDbType.NVarChar, 50) { Value = (object?)opportunityKind ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+            AddOpportunityVersions(command);
         });
 
     public Task<string> GetOpportunityDetailsAsync(
@@ -73,19 +76,44 @@ public sealed class AssistantDataRepository(
                 Value = companyProfileId is { } profileId ? profileId : DBNull.Value
             });
             command.Parameters.Add(new SqlParameter("@OpportunityId", SqlDbType.UniqueIdentifier) { Value = opportunityId });
+            AddOpportunityVersions(command);
         });
 
-    public Task<string> GetAgencyRecommendationsAsync(Guid companyId, int limit, CancellationToken cancellationToken) =>
+    private void AddOpportunityVersions(SqlCommand command)
+    {
+        var model = OpportunityAiVersion.ModelOrNull(configuration);
+        if (model is null)
+            logger.LogWarning("Opportunity AI model version is missing or invalid; returning facts without customer scores.");
+        command.Parameters.Add(new SqlParameter("@ProfilePromptVersion", SqlDbType.NVarChar, 100)
+            { Value = OpportunityAiVersion.ProfilePrompt });
+        command.Parameters.Add(new SqlParameter("@ScorePromptVersion", SqlDbType.NVarChar, 100)
+            { Value = OpportunityAiVersion.ScorePrompt });
+        command.Parameters.Add(new SqlParameter("@ModelVersion", SqlDbType.NVarChar, 200)
+            { Value = (object?)model ?? DBNull.Value });
+    }
+
+    public Task<string> GetAgencyRecommendationsAsync(Guid companyId, Guid? companyProfileId, int limit, CancellationToken cancellationToken) =>
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_GetAgencyRecommendations", cancellationToken, command =>
         {
             command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier)
+                { Value = companyProfileId is { } profileId ? profileId : DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
+            command.Parameters.Add(new SqlParameter("@PromptVersion", SqlDbType.NVarChar, 100)
+                { Value = OpportunityAiVersion.AgencyRecommendationPrompt });
+            var model = OpportunityAiVersion.ProfileModelOrNull(configuration);
+            if (model is null)
+                logger.LogWarning("Profile AI model version is missing or invalid; withholding agency recommendations.");
+            command.Parameters.Add(new SqlParameter("@ModelVersion", SqlDbType.NVarChar, 200)
+                { Value = (object?)model ?? DBNull.Value });
         });
 
-    public Task<string> SearchCompetitorsAsync(Guid companyId, string? naicsCode, int limit, CancellationToken cancellationToken) =>
+    public Task<string> SearchCompetitorsAsync(Guid? companyId, Guid? companyProfileId, string? naicsCode, int limit, CancellationToken cancellationToken) =>
         ExecuteJsonProcedureAsync("dbo.usp_Assistant_SearchCompetitors", cancellationToken, command =>
         {
-            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId });
+            command.Parameters.Add(new SqlParameter("@CompanyId", SqlDbType.UniqueIdentifier) { Value = companyId is { } id ? id : DBNull.Value });
+            command.Parameters.Add(new SqlParameter("@CompanyProfileId", SqlDbType.UniqueIdentifier)
+                { Value = companyProfileId is { } profileId ? profileId : DBNull.Value });
             command.Parameters.Add(new SqlParameter("@NaicsCode", SqlDbType.NVarChar, 20) { Value = (object?)naicsCode ?? DBNull.Value });
             command.Parameters.Add(new SqlParameter("@Limit", SqlDbType.Int) { Value = limit });
         });

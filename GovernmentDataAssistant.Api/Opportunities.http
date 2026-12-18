@@ -1,0 +1,7 @@
+@baseUrl = http://localhost:58871
+@token = replace-with-bearer-token
+@companyProfileId = replace-with-company-profile-id
+
+### Search open opportunity facts and available scores without calling AI
+GET {{baseUrl}}/api/opportunities?companyProfileId={{companyProfileId}}&query=cybersecurity
+Authorization: Bearer {{token}}

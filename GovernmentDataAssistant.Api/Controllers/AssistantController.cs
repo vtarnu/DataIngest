@@ -81,15 +81,6 @@ public sealed class AssistantController(
                 return NotFound(new ProblemDetails { Title = "Company profile not found" });
             }
 
-            if (profile.AICompanyProfileId is null && string.IsNullOrWhiteSpace(profile.Capabilities))
-            {
-                return Conflict(new ProblemDetails
-                {
-                    Title = "Company profile is not ready for matching",
-                    Detail = "Add company capabilities or link a verified SAM.gov entity with government-award data before asking company-specific questions."
-                });
-            }
-
             companyId = profile.AICompanyProfileId;
             authorizedCompanyProfileId = profile.Id;
             hasDeclaredCapabilities = !string.IsNullOrWhiteSpace(profile.Capabilities);

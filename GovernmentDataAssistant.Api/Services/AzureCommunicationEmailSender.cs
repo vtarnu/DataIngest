@@ -22,12 +22,13 @@ public sealed class AzureCommunicationEmailSender(
         var content = new StringBuilder()
             .AppendLine($"Daily opportunity digest for {safeCompanyName}")
             .AppendLine()
-            .AppendLine("These are the current opportunity matches produced for your company profile.")
+            .AppendLine("Your requested company analysis has completed. Open the assistant to review its available results.")
+            .AppendLine("These are current opportunity matches scored in your latest requested company analysis.")
             .AppendLine();
 
         if (opportunities.Count == 0)
         {
-            content.AppendLine("There are no current scored opportunity matches to report today.");
+            content.AppendLine("There are no current opportunity scores from this analysis to report.");
         }
         else
         {

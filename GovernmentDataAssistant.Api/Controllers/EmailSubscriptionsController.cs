@@ -150,7 +150,7 @@ public sealed class EmailSubscriptionsController(
             return Conflict(new ProblemDetails
             {
                 Title = "The digest is not currently eligible to send",
-                Detail = "The subscription may be inactive or still within its send cooldown."
+                Detail = "There may be no new completed analysis, or the subscription may still be within its send cooldown."
             });
         }
 
@@ -159,7 +159,7 @@ public sealed class EmailSubscriptionsController(
             delivery.CompanyName,
             delivery.Opportunities,
             cancellationToken);
-        await subscriptionRepository.MarkSentAsync(delivery.SubscriptionId, cancellationToken);
+        await subscriptionRepository.MarkSentAsync(delivery, cancellationToken);
 
         return Ok(new EmailDigestSendResponse("Submitted"));
     }

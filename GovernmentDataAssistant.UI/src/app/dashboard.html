@@ -19,7 +19,7 @@
     <section class="welcome-card">
       <p class="eyebrow">AI-powered government opportunities</p>
       <h1>Find opportunities that fit your business.</h1>
-      <p class="welcome-copy">Sign in to manage your company profile, get daily opportunity emails, and ask questions about your matches.</p>
+      <p class="welcome-copy">Sign in to manage your company profile, request analysis, and ask questions about your matches.</p>
       @if (!identityConfigured) {
         <p class="notice notice-warning" role="status">Configure the Entra External ID SPA settings in <code>public/app-config.json</code> to enable sign-in and sign-up.</p>
       }
@@ -83,7 +83,7 @@
       <p class="notice notice-error" role="alert">{{ errorMessage }}</p>
     }
 
-    <div class="workspace-grid" [class.workspace-grid--single]="!selectedProfile?.aiCompanyProfileId && !selectedProfile?.capabilities?.trim()">
+    <div class="workspace-grid" [class.workspace-grid--single]="!selectedProfile && !user?.isAdmin">
       <section class="panel profile-panel">
         <div class="panel-heading">
           <div>
@@ -113,6 +113,27 @@
                 </button>
               }
             </div>
+            <p>Analysis runs for this company when you create or update its profile, or request it below. Up to 50 scoring attempts per company per day are available; remaining work waits for the next day.</p>
+            @if (analysis; as currentAnalysis) {
+              <p role="status">
+                Analysis:
+                @switch (currentAnalysis.status) {
+                  @case ('not_requested') { not requested }
+                  @case ('queued') { queued }
+                  @case ('processing') { processing }
+                  @case ('completed') { completed }
+                  @case ('failed') { failed }
+                }
+              </p>
+              @if (currentAnalysis.status !== 'queued' && currentAnalysis.status !== 'processing') {
+                <button class="button button-quiet" type="button" (click)="requestAnalysis()" [disabled]="isRequestingAnalysis">
+                  @if (isRequestingAnalysis) { Requesting... } @else if (currentAnalysis.status === 'failed') { Retry analysis } @else { Request analysis }
+                </button>
+              }
+            }
+            @if (analysisError) {
+              <p role="alert">Analysis: {{ analysisError }}</p>
+            }
             @if (isEditingProfile) {
               <form class="profile-edit-form" #editProfileFormElement="ngForm" (ngSubmit)="saveProfileChanges()">
                 <label>
@@ -128,20 +149,21 @@
                   <input name="editPrimaryNAICS" [(ngModel)]="editProfileForm.primaryNAICS" inputmode="numeric" maxlength="6" placeholder="6-digit industry code">
                 </label>
                 <label>
-                  SAM.gov UEI <span class="optional-label">optional</span>
-                  <input name="editSamUei" [(ngModel)]="editProfileForm.samUei" minlength="12" maxlength="12" placeholder="12-character UEI">
-                  <span class="field-hint">A supplied UEI must have an active SAM.gov registration. Leave blank to unlink it.</span>
+                  SAM.gov UEI <span aria-hidden="true">*</span>
+                  <input name="editSamUei" [(ngModel)]="editProfileForm.samUei" required minlength="12" maxlength="12" placeholder="12-character UEI">
+                  <span class="field-hint">The UEI must have an active SAM.gov registration.</span>
                 </label>
                 <label>
                   Capabilities
                   <textarea name="editCapabilities" [(ngModel)]="editProfileForm.capabilities" maxlength="12000" rows="3" placeholder="Describe your company's capabilities"></textarea>
+                  <span class="field-hint">Provide a primary NAICS code or capabilities.</span>
                 </label>
                 <label>
                   Company description
                   <textarea name="editDescription" [(ngModel)]="editProfileForm.description" maxlength="20000" rows="4" placeholder="Share your experience and focus areas"></textarea>
                 </label>
                 <div class="profile-form-actions">
-                  <button class="button button-primary" type="submit" [disabled]="editProfileFormElement.invalid || isUpdatingProfile">
+                  <button class="button button-primary" type="submit" [disabled]="editProfileFormElement.invalid || isUpdatingProfile || !hasMatchingCriteria(editProfileForm)">
                     @if (isUpdatingProfile) { Saving… } @else { Save changes }
                   </button>
                   <button class="button button-quiet" type="button" [disabled]="isUpdatingProfile" (click)="cancelProfileEdit()">
@@ -165,7 +187,7 @@
                   @if (profile.samVerificationCurrent) { <span class="status-pill">Recently verified</span> }
                 </p>
               } @else {
-                <p class="small-copy">No SAM.gov entity is linked. A UEI is optional.</p>
+                <p class="small-copy">An active, verified SAM.gov UEI is required to request analysis.</p>
               }
               @if (profile.description) {
                 <p class="profile-description">{{ profile.description }}</p>
@@ -176,7 +198,7 @@
           <div class="subscription-box">
             <div>
               <h3>Daily opportunity digest</h3>
-              <p>Get a daily email with up to five current opportunity matches ranked for this company.</p>
+              <p>After a requested analysis completes, receive up to five current opportunities scored in that analysis, at most once per day.</p>
               @if (subscription; as preference) {
                 @if (!preference.deliveryConfigured) {
                   <p class="small-copy">Email delivery is not configured by the service yet.</p>
@@ -234,19 +256,20 @@
               <input name="primaryNAICS" [(ngModel)]="profileForm.primaryNAICS" inputmode="numeric" maxlength="6" placeholder="6-digit industry code">
             </label>
             <label>
-              SAM.gov UEI <span class="optional-label">optional</span>
-              <input name="samUei" [(ngModel)]="profileForm.samUei" minlength="12" maxlength="12" placeholder="12-character UEI">
-              <span class="field-hint">If provided, the API verifies the UEI with SAM.gov before linking it.</span>
+              SAM.gov UEI <span aria-hidden="true">*</span>
+              <input name="samUei" [(ngModel)]="profileForm.samUei" required minlength="12" maxlength="12" placeholder="12-character UEI">
+              <span class="field-hint">The API verifies the UEI with SAM.gov before linking it.</span>
             </label>
             <label>
               Capabilities
               <textarea name="capabilities" [(ngModel)]="profileForm.capabilities" maxlength="12000" rows="3" placeholder="Describe your company's capabilities"></textarea>
+              <span class="field-hint">Provide a primary NAICS code or capabilities.</span>
             </label>
             <label>
               Company description
               <textarea name="description" [(ngModel)]="profileForm.description" maxlength="20000" rows="4" placeholder="Share your experience and focus areas"></textarea>
             </label>
-            <button class="button button-primary" type="submit" [disabled]="profileFormElement.invalid || isSavingProfile">
+            <button class="button button-primary" type="submit" [disabled]="profileFormElement.invalid || isSavingProfile || !hasMatchingCriteria(profileForm)">
               @if (isSavingProfile) { Creating… } @else { Create company profile }
             </button>
           </form>
@@ -291,7 +314,7 @@
             <div class="answer-box" aria-live="polite"><h3>Answer</h3><p>{{ answer }}</p></div>
           }
         </section>
-      } @else if (selectedProfile?.aiCompanyProfileId || selectedProfile?.capabilities?.trim()) {
+      } @else if (selectedProfile) {
         <section class="panel assistant-panel">
           <div class="panel-heading">
             <div>
@@ -300,7 +323,7 @@
             </div>
             <span class="ai-indicator" aria-label="AI powered">AI</span>
           </div>
-          <p>Ask a question about opportunities scored for {{ selectedProfile?.companyName }}.</p>
+          <p>Ask about open opportunities for {{ selectedProfile?.companyName }}. Scores are generated selectively; add a NAICS code or capabilities to enable matching.</p>
           <form #questionForm="ngForm" (ngSubmit)="askAssistant()">
             <label for="assistant-question">Your question</label>
             <textarea id="assistant-question" name="question" [(ngModel)]="question" required maxlength="4000" rows="5" placeholder="Which open opportunities best match my capabilities?"></textarea>
@@ -339,6 +362,39 @@
         </section>
       }
     </div>
+    @if (selectedProfile) {
+      <section class="panel" aria-labelledby="opportunity-search-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Open opportunities</p>
+            <h2 id="opportunity-search-heading">Search source facts</h2>
+          </div>
+        </div>
+        <p>Search works without an AI request. Scores are available only for selectively analyzed matches.</p>
+        <form #opportunityForm="ngForm" (ngSubmit)="searchOpportunities()">
+          <label for="opportunity-query">Title, agency, or NAICS</label>
+          <input id="opportunity-query" name="opportunityQuery" [(ngModel)]="opportunityQuery" maxlength="400">
+          <button class="button button-primary" type="submit" [disabled]="isSearchingOpportunities">
+            @if (isSearchingOpportunities) { Searching… } @else { Search }
+          </button>
+        </form>
+        @if (opportunityError) { <p class="notice notice-error" role="alert">{{ opportunityError }}</p> }
+        @if (opportunitySearchPerformed && opportunityResults.length === 0) { <p>No open opportunities found.</p> }
+        @for (opportunity of opportunityResults; track opportunity.opportunityId) {
+          <article>
+            <h3>{{ opportunity.title || opportunity.noticeId || 'Untitled opportunity' }}</h3>
+            <p>{{ opportunity.agency || 'Agency not provided' }} · {{ opportunity.opportunityKind }}</p>
+            @if (opportunity.fitScore !== null) {
+              <p>AI fit score: {{ opportunity.fitScore }} · {{ opportunity.recommendation }}</p>
+            } @else {
+              <p>AI score: {{ opportunity.scoreStatus.replace('_', ' ') }}</p>
+            }
+            @if (opportunity.descriptionExcerpt) { <p>{{ opportunity.descriptionExcerpt }}</p> }
+            @if (opportunity.uiLink) { <a [href]="opportunity.uiLink" target="_blank" rel="noopener noreferrer">View source</a> }
+          </article>
+        }
+      </section>
+    }
     <section class="panel contract-summary-panel" aria-labelledby="contract-summary-heading">
       <div class="panel-heading">
         <div>
@@ -414,20 +470,46 @@
               <p>{{ selected.summary.summary }}</p>
               <p class="small-copy">Generated {{ selected.summary.generatedUtc | date:'medium' }}. Verify AI summaries against the source.</p>
             }
-            @case ('queued') { <p role="status">Summary queued.</p> }
+            @case ('queued') { <p role="status">Summary queued. It may wait for AI capacity or the usage budget to reset.</p> }
             @case ('processing') { <p role="status">Summary is being generated.</p> }
             @case ('failed') { <p>Summary generation failed. You can try again.</p> }
             @case ('stale') { <p>The award changed since the previous summary. Request an updated summary.</p> }
             @default { <p>No summary has been requested.</p> }
           }
           @if (summaryPollingStopped) {
-            <p>Automatic status checks stopped. Refresh to check again.</p>
+            <p>Automatic analysis status checks stopped. Refresh to check again.</p>
             <button type="button" class="button button-quiet" (click)="selectAward(selected.award)">Refresh status</button>
           }
           @if (selected.summary.status !== 'queued' && selected.summary.status !== 'processing' && selected.summary.status !== 'ready') {
-            <button type="button" class="button button-primary" [disabled]="isRequestingSummary" (click)="requestSummary()">
+            <button type="button" class="button button-primary" [disabled]="isRequestingSummary || isRequestingRecompete" (click)="requestSummary()">
               @if (isRequestingSummary) { Requesting… } @else { Request summary }
             </button>
+          }
+          @if (selected.award.source === 'sam') {
+            <h4>AI recompete analysis</h4>
+            <p class="small-copy">A completion date or AI estimate does not guarantee a future recompete.</p>
+            @if (recompeteError) {
+              <p class="notice notice-error" role="alert">{{ recompeteError }}</p>
+              <button type="button" class="button button-quiet" (click)="selectAward(selected.award)">Retry status</button>
+            } @else if (recompete; as analysis) {
+              @switch (analysis.status) {
+                @case ('ready') {
+                  <p>Estimated recompete: {{ analysis.estimatedRecompeteDate || 'Insufficient evidence' }}</p>
+                  @if (analysis.recommendedPreparationDate) { <p>Suggested preparation: {{ analysis.recommendedPreparationDate }}</p> }
+                  <p>Confidence: {{ analysis.confidenceScore }}/100</p>
+                }
+                @case ('queued') { <p role="status">Analysis queued; it may wait for AI capacity or budget.</p> }
+                @case ('processing') { <p role="status">Analysis is being generated.</p> }
+                @case ('failed') { <p>Analysis failed. You can try again.</p> }
+                @case ('stale') { <p>The award changed since the previous analysis.</p> }
+                @default { <p>No analysis has been requested.</p> }
+              }
+              @if (analysis.status !== 'ready' && analysis.status !== 'queued' && analysis.status !== 'processing') {
+                <button type="button" class="button button-primary" [disabled]="isRequestingSummary || isRequestingRecompete" (click)="requestRecompete()">
+                  @if (isRequestingRecompete) { Requesting… } @else { Request recompete analysis }
+                </button>
+              }
+            }
           }
         </div>
       }

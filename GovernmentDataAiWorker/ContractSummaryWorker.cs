@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using ContractSummaries;
 using GovernmentDataAiWorker.Services;
 using Microsoft.Extensions.Options;
+using AiUsage;
+using System.Net;
 
 namespace GovernmentDataAiWorker;
 
@@ -52,6 +54,16 @@ public sealed class ContractSummaryWorker(
             {
                 break;
             }
+            catch (AiUsageUnavailableException exception)
+            {
+                logger.LogInformation("Contract summary generation deferred: {Reason}", exception.Message);
+                if (claim is not null) await DeferAsync(claim, stoppingToken);
+            }
+            catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                logger.LogWarning("Contract summary generation deferred because Azure OpenAI is rate limited.");
+                if (claim is not null) await DeferAsync(claim, stoppingToken);
+            }
             catch (Exception exception)
             {
                 logger.LogError(exception, "Contract summary processing failed for award {AwardId}.", claim?.AwardId);
@@ -67,5 +79,15 @@ public sealed class ContractSummaryWorker(
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private async Task DeferAsync(SummaryClaim claim, CancellationToken ct)
+    {
+        try { await repository.DeferAsync(claim, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Unable to defer the summary lease for award {AwardId}.", claim.AwardId);
+        }
     }
 }

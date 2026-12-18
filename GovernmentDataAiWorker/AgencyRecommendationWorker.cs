@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.AgencyRecommendations;
 using GovernmentDataAiWorker.Services;
+using AiUsage;
 
 namespace GovernmentDataAiWorker;
 
@@ -44,7 +45,7 @@ public sealed class AgencyRecommendationWorker(
             {
                 afterCompanyId = null;
                 afterAgencyName = null;
-                await timer.WaitForNextTickAsync(stoppingToken);
+                await Task.Delay(TimeSpan.FromHours(6), stoppingToken);
                 continue;
             }
 
@@ -69,7 +70,10 @@ public sealed class AgencyRecommendationWorker(
                             result.Uncertainties
                         }),
                         input.CompanyProfileGeneratedUtc,
-                        input.SourceLastSyncedUtc);
+                        input.SourceLastSyncedUtc,
+                        input.SourceInputHash,
+                        input.PromptVersion,
+                        input.ModelVersion);
                     await repository.SaveAsync(recommendation, stoppingToken);
                     logger.LogInformation(
                         "Generated agency recommendation for company {CompanyId} and agency {AgencyName} with score {RecommendationScore}.",
@@ -80,6 +84,14 @@ public sealed class AgencyRecommendationWorker(
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (AiUsageUnavailableException exception)
+                {
+                    logger.LogWarning("Agency recommendation deferred: {Reason}", exception.Message);
+                    afterCompanyId = null;
+                    afterAgencyName = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (SqlException exception) when (exception.Number is 50036 or 50037)
                 {

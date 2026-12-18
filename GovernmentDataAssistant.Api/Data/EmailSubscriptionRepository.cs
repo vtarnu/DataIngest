@@ -2,11 +2,13 @@ using System.Data;
 using System.Text.Json;
 using GovernmentDataAssistant.Api.Models.Email;
 using Microsoft.Data.SqlClient;
+using OpportunityAi;
 
 namespace GovernmentDataAssistant.Api.Data;
 
 public sealed class EmailSubscriptionRepository(
     string connectionString,
+    IConfiguration configuration,
     ILogger<EmailSubscriptionRepository> logger)
 {
     public async Task<EmailSubscriptionPreference?> GetAsync(
@@ -105,6 +107,12 @@ public sealed class EmailSubscriptionRepository(
         {
             Value = companyProfileId.HasValue ? (object)companyProfileId.Value : DBNull.Value
         });
+        command.Parameters.Add(new SqlParameter("@ProfilePromptVersion", SqlDbType.NVarChar, 100)
+            { Value = OpportunityAiVersion.ProfilePrompt });
+        command.Parameters.Add(new SqlParameter("@ScorePromptVersion", SqlDbType.NVarChar, 100)
+            { Value = OpportunityAiVersion.ScorePrompt });
+        command.Parameters.Add(new SqlParameter("@ModelVersion", SqlDbType.NVarChar, 200)
+            { Value = OpportunityAiVersion.Model(configuration) });
 
         return await DatabaseOperationLog.ExecuteAsync(
             logger,
@@ -125,7 +133,9 @@ public sealed class EmailSubscriptionRepository(
                         reader.GetGuid(0),
                         reader.GetString(1),
                         reader.GetString(2),
-                        opportunities));
+                        opportunities,
+                        reader.GetInt64(4),
+                        reader.GetGuid(5)));
                 }
 
                 return deliveries;
@@ -133,14 +143,16 @@ public sealed class EmailSubscriptionRepository(
             deliveries => deliveries.Count);
     }
 
-    public async Task MarkSentAsync(Guid subscriptionId, CancellationToken cancellationToken)
+    public async Task MarkSentAsync(AiDigestDelivery delivery, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_Assistant_EmailSubscription_MarkSent";
         command.CommandTimeout = 30;
-        command.Parameters.Add(new SqlParameter("@SubscriptionId", SqlDbType.UniqueIdentifier) { Value = subscriptionId });
+        command.Parameters.Add(new SqlParameter("@SubscriptionId", SqlDbType.UniqueIdentifier) { Value = delivery.SubscriptionId });
+        command.Parameters.Add(new SqlParameter("@ClaimId", SqlDbType.UniqueIdentifier) { Value = delivery.ClaimId });
+        command.Parameters.Add(new SqlParameter("@RequestVersion", SqlDbType.BigInt) { Value = delivery.RequestVersion });
         await DatabaseOperationLog.ExecuteAsync(
             logger,
             command,

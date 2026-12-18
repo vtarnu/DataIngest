@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using GovernmentDataAiWorker.Models.CompanyProfiles;
 using GovernmentDataAiWorker.Services;
+using AiUsage;
 
 namespace GovernmentDataAiWorker;
 
@@ -60,13 +61,23 @@ public sealed class CompanyProfileWorker(
                         JsonSerializer.Serialize(result.PreferredAgencies),
                         JsonSerializer.Serialize(result.PreferredNaics),
                         company.SourceAwardCount,
-                        company.SourceLastSyncedUtc);
+                        company.SourceLastSyncedUtc,
+                        company.SourceEvidenceHash,
+                        company.PromptVersion,
+                        company.ModelVersion);
                     await repository.SaveAsync(profile, stoppingToken);
                     logger.LogInformation("Generated AI company profile for UEI {CompanyUei}.", company.CompanyUei);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (AiUsageUnavailableException exception)
+                {
+                    logger.LogWarning("Company profiling deferred: {Reason}", exception.Message);
+                    afterCompanyUei = null;
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    break;
                 }
                 catch (Exception exception)
                 {

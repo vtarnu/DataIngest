@@ -5,4 +5,7 @@ public sealed record AiCompanyProfileInput(
     string CompanyName,
     string CompanyEvidenceJson,
     long SourceAwardCount,
-    DateTime? SourceLastSyncedUtc);
+    DateTime? SourceLastSyncedUtc,
+    byte[] SourceEvidenceHash,
+    string PromptVersion,
+    string ModelVersion);

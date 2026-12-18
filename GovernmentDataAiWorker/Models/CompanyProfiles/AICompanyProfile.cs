@@ -9,4 +9,7 @@ public sealed record AiCompanyProfile(
     string PreferredAgenciesJson,
     string PreferredNaicsJson,
     long SourceAwardCount,
-    DateTime? SourceLastSyncedUtc);
+    DateTime? SourceLastSyncedUtc,
+    byte[] SourceEvidenceHash,
+    string PromptVersion,
+    string ModelVersion);

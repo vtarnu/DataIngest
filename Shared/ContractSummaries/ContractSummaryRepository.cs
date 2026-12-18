@@ -229,6 +229,22 @@ public sealed class ContractSummaryRepository(string connectionString)
         return fresh && updated == 1;
     }
 
+    public async Task DeferAsync(SummaryClaim claim, CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE dbo.ContractSummaries SET Status = 'queued',
+                Attempts = CASE WHEN Attempts > 0 THEN Attempts - 1 ELSE 0 END,
+                LeaseId = NULL, LeaseUntilUtc = NULL
+            WHERE Source = @source AND AwardId = @id AND Status = 'processing' AND LeaseId = @lease;
+            """;
+        AddKey(command, claim.Source, claim.AwardId);
+        command.Parameters.Add("@lease", SqlDbType.UniqueIdentifier).Value = claim.LeaseId;
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task FailAsync(SummaryClaim claim, bool permanent, CancellationToken ct)
     {
         await using var connection = new SqlConnection(connectionString);

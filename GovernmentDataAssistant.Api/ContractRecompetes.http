@@ -1,0 +1,15 @@
+@baseUrl = https://localhost:58870
+@token = replace-with-access-token
+@awardId = 00000000-0000-0000-0000-000000000001
+
+### Read the on-demand SAM recompete analysis status
+GET {{baseUrl}}/api/contract-recompetes/awards/sam/{{awardId}}
+Authorization: Bearer {{token}}
+
+### Explicitly request an analysis or reuse a current result
+POST {{baseUrl}}/api/contract-recompetes/awards/sam/{{awardId}}/request
+Authorization: Bearer {{token}}
+
+### Unknown award
+GET {{baseUrl}}/api/contract-recompetes/awards/sam/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{token}}

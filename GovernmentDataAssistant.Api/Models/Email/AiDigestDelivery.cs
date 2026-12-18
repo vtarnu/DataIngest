@@ -4,4 +4,6 @@ public sealed record AiDigestDelivery(
     Guid SubscriptionId,
     string RecipientEmail,
     string CompanyName,
-    IReadOnlyList<AiDigestOpportunity> Opportunities);
+    IReadOnlyList<AiDigestOpportunity> Opportunities,
+    long RequestVersion,
+    Guid ClaimId);

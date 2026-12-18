@@ -10,4 +10,7 @@ public sealed record AiAgencyRecommendationInput(
     string? PreferredNaicsJson,
     string AgencyContextJson,
     DateTime? CompanyProfileGeneratedUtc,
-    DateTime? SourceLastSyncedUtc);
+    DateTime? SourceLastSyncedUtc,
+    byte[] SourceInputHash,
+    string PromptVersion,
+    string ModelVersion);

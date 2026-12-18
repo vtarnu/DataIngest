@@ -7,9 +7,12 @@ import {
   AwardSearchResult,
   AwardSource,
   ContractAward,
+  CompanyAnalysis,
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
+  OpportunitySearchResult,
+  RecompeteState,
   UpdateCompanyProfileRequest,
   UserSummary,
 } from './models';
@@ -63,6 +66,21 @@ export class AssistantApiService {
     ));
   }
 
+  async getCompanyAnalysis(companyProfileId: string): Promise<CompanyAnalysis> {
+    return firstValueFrom(this.http.get<CompanyAnalysis>(
+      this.url(`/api/company-profiles/${encodeURIComponent(companyProfileId)}/analysis`),
+      await this.options(),
+    ));
+  }
+
+  async requestCompanyAnalysis(companyProfileId: string): Promise<void> {
+    await firstValueFrom(this.http.post(
+      this.url(`/api/company-profiles/${encodeURIComponent(companyProfileId)}/analysis`),
+      null,
+      await this.options(),
+    ));
+  }
+
   async setEmailSubscription(
     companyProfileId: string,
     enabled: boolean,
@@ -87,6 +105,14 @@ export class AssistantApiService {
     ));
   }
 
+  async searchOpportunities(companyProfileId: string, query: string): Promise<OpportunitySearchResult[]> {
+    const parameters = new URLSearchParams({ companyProfileId, query });
+    return firstValueFrom(this.http.get<OpportunitySearchResult[]>(
+      this.url(`/api/opportunities?${parameters.toString()}`),
+      await this.options(),
+    ));
+  }
+
   async searchAwards(source: AwardSource, prefix: string): Promise<AwardSearchResult[]> {
     return firstValueFrom(this.http.get<AwardSearchResult[]>(
       this.url(`/api/contract-summaries/awards?source=${encodeURIComponent(source)}&prefix=${encodeURIComponent(prefix)}`),
@@ -104,6 +130,21 @@ export class AssistantApiService {
   async requestContractSummary(source: AwardSource, id: string): Promise<void> {
     await firstValueFrom(this.http.post(
       this.url(`/api/contract-summaries/awards/${encodeURIComponent(source)}/${encodeURIComponent(id)}/request`),
+      null,
+      await this.options(),
+    ));
+  }
+
+  async getContractRecompete(id: string): Promise<RecompeteState> {
+    return firstValueFrom(this.http.get<RecompeteState>(
+      this.url(`/api/contract-recompetes/awards/sam/${encodeURIComponent(id)}`),
+      await this.options(),
+    ));
+  }
+
+  async requestContractRecompete(id: string): Promise<void> {
+    await firstValueFrom(this.http.post(
+      this.url(`/api/contract-recompetes/awards/sam/${encodeURIComponent(id)}/request`),
       null,
       await this.options(),
     ));
