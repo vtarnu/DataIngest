@@ -22,72 +22,8 @@ public sealed class AiUsageStore(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SET XACT_ABORT ON;
-            BEGIN TRANSACTION;
-            DECLARE @lockResult INT;
-            EXEC @lockResult = sys.sp_getapplock @Resource = N'AiUsageBudget',
-                @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
-            IF @lockResult < 0 THROW 50200, 'Unable to acquire the AI usage lock.', 1;
-
-            DECLARE @daily DECIMAL(19,8), @monthly DECIMAL(19,8), @rpm INT, @companyLimit INT,
-                @inputRate DECIMAL(19,8), @outputRate DECIMAL(19,8);
-            SELECT @daily = DailyLimitUsd, @monthly = MonthlyLimitUsd, @rpm = RequestsPerMinute,
-                @companyLimit = ScoresPerCompanyPerDay
-            FROM dbo.AiUsagePolicy WHERE Id = 1;
-            SELECT @inputRate = InputUsdPerMillion, @outputRate = OutputUsdPerMillion
-            FROM dbo.AiDeploymentPrices WHERE DeploymentName = @deployment AND RequestKind = @kind;
-            IF @daily IS NULL OR @monthly IS NULL OR @rpm IS NULL OR @companyLimit IS NULL
-                THROW 50201, 'AI usage policy is not configured.', 1;
-            IF @inputRate IS NULL OR @outputRate IS NULL
-                THROW 50202, 'AI deployment pricing is not configured.', 1;
-            IF @companyLimit > 50 SET @companyLimit = 50;
-
-            DECLARE @now DATETIME2 = SYSUTCDATETIME();
-            DECLARE @day DATETIME2 = CONVERT(DATE, @now);
-            DECLARE @month DATETIME2 = DATEFROMPARTS(YEAR(@now), MONTH(@now), 1);
-            DECLARE @dayUsed DECIMAL(19,8), @monthUsed DECIMAL(19,8), @recent INT;
-            SELECT @dayUsed = UsedUsd FROM dbo.AiUsagePeriods WHERE PeriodKind = 'D' AND PeriodStart = @day;
-            SELECT @monthUsed = UsedUsd FROM dbo.AiUsagePeriods WHERE PeriodKind = 'M' AND PeriodStart = @month;
-            SET @dayUsed = COALESCE(@dayUsed, 0);
-            SET @monthUsed = COALESCE(@monthUsed, 0);
-            SELECT @recent = COUNT(*) FROM dbo.AiUsageRequests WHERE StartedUtc > DATEADD(SECOND, -60, @now);
-
-            DECLARE @reservation DECIMAL(19,8) = CONVERT(DECIMAL(19,8),
-                CEILING((@inputTokens * @inputRate + @outputTokens * @outputRate) * 100) / 100000000.0);
-            IF @recent >= @rpm
-            BEGIN
-                COMMIT;
-                SELECT 'rate';
-                RETURN;
-            END;
-            IF @companyProfileId IS NOT NULL AND
-                (SELECT COUNT_BIG(*) FROM dbo.AiUsageRequests
-                 WHERE CompanyProfileId = @companyProfileId AND StartedUtc >= @day
-                   AND (ActualUsd IS NULL OR ActualUsd > 0)) >= @companyLimit
-            BEGIN
-                COMMIT;
-                SELECT 'company';
-                RETURN;
-            END;
-            IF @dayUsed + @reservation > @daily OR @monthUsed + @reservation > @monthly
-            BEGIN
-                COMMIT;
-                SELECT 'budget';
-                RETURN;
-            END;
-            INSERT dbo.AiUsageRequests
-                (Id, StartedUtc, DeploymentName, CompanyProfileId, InputUsdPerMillion, OutputUsdPerMillion, ReservedUsd)
-            VALUES (@id, @now, @deployment, @companyProfileId, @inputRate, @outputRate, @reservation);
-            IF NOT EXISTS (SELECT 1 FROM dbo.AiUsagePeriods WHERE PeriodKind = 'D' AND PeriodStart = @day)
-                INSERT dbo.AiUsagePeriods (PeriodKind, PeriodStart, UsedUsd) VALUES ('D', @day, 0);
-            IF NOT EXISTS (SELECT 1 FROM dbo.AiUsagePeriods WHERE PeriodKind = 'M' AND PeriodStart = @month)
-                INSERT dbo.AiUsagePeriods (PeriodKind, PeriodStart, UsedUsd) VALUES ('M', @month, 0);
-            UPDATE dbo.AiUsagePeriods SET UsedUsd = UsedUsd + @reservation
-            WHERE (PeriodKind = 'D' AND PeriodStart = @day) OR (PeriodKind = 'M' AND PeriodStart = @month);
-            COMMIT;
-            SELECT 'reserved';
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiUsage_Reserve";
         var id = Guid.NewGuid();
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
         command.Parameters.Add("@deployment", SqlDbType.NVarChar, 200).Value = deployment;
@@ -121,31 +57,8 @@ public sealed class AiUsageStore(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SET XACT_ABORT ON;
-            BEGIN TRANSACTION;
-            DECLARE @lockResult INT;
-            EXEC @lockResult = sys.sp_getapplock @Resource = N'AiUsageBudget',
-                @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
-            IF @lockResult < 0 THROW 50200, 'Unable to acquire the AI usage lock.', 1;
-            DECLARE @started DATETIME2, @reserved DECIMAL(19,8), @actual DECIMAL(19,8);
-            SELECT @started = StartedUtc, @reserved = ReservedUsd,
-                @actual = CONVERT(DECIMAL(19,8),
-                    CEILING((@prompt * InputUsdPerMillion + @completion * OutputUsdPerMillion) * 100) / 100000000.0)
-            FROM dbo.AiUsageRequests WHERE Id = @id AND ActualUsd IS NULL;
-            IF @started IS NULL THROW 50203, 'Unable to settle the AI usage reservation.', 1;
-            UPDATE request
-            SET ActualUsd = @actual,
-                PromptTokens = @prompt, CompletionTokens = @completion, CompletedUtc = SYSUTCDATETIME()
-            FROM dbo.AiUsageRequests AS request
-            WHERE request.Id = @id AND request.ActualUsd IS NULL;
-            IF @@ROWCOUNT <> 1 THROW 50203, 'Unable to settle the AI usage reservation.', 1;
-            UPDATE dbo.AiUsagePeriods SET UsedUsd = UsedUsd + @actual - @reserved
-            WHERE (PeriodKind = 'D' AND PeriodStart = CONVERT(DATE, @started))
-               OR (PeriodKind = 'M' AND PeriodStart = DATEFROMPARTS(YEAR(@started), MONTH(@started), 1));
-            IF @@ROWCOUNT <> 2 THROW 50204, 'AI usage period accounting is incomplete.', 1;
-            COMMIT;
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiUsage_Complete";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
         command.Parameters.Add("@prompt", SqlDbType.BigInt).Value = promptTokens;
         command.Parameters.Add("@completion", SqlDbType.BigInt).Value = completionTokens;

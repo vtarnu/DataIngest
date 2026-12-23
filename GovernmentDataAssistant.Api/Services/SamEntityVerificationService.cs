@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -31,7 +32,8 @@ public sealed class SamEntityVerificationService : IDisposable
         httpClient.Timeout = TimeSpan.FromSeconds(90);
     }
 
-    public async Task<SamEntityVerificationResponse> VerifyAsync(string uei, CancellationToken cancellationToken)
+    public async Task<SamEntityVerificationResponse> VerifyAsync(
+        string uei, CancellationToken cancellationToken, SamEntityRefreshClaim? refreshClaim = null)
     {
         var normalizedUei = uei.Trim().ToUpperInvariant();
         if (normalizedUei.Length != 12 || normalizedUei.Any(character => !char.IsAsciiLetterOrDigit(character)))
@@ -45,7 +47,7 @@ public sealed class SamEntityVerificationService : IDisposable
             throw new InvalidOperationException("Configure SAM_API_KEY through a secure configuration provider to enable SAM entity verification.");
         }
 
-        var requestUri = $"{EntityEndpoint}?ueiSAM={Uri.EscapeDataString(normalizedUei)}&samRegistered=Yes&registrationStatus=A&api_key={Uri.EscapeDataString(apiKey)}";
+        var requestUri = $"{EntityEndpoint}?ueiSAM={Uri.EscapeDataString(normalizedUei)}&samRegistered=Yes&api_key={Uri.EscapeDataString(apiKey)}";
         var stopwatch = Stopwatch.StartNew();
         logger.LogInformation("Calling SAM.gov entity verification.");
         HttpResponseMessage response;
@@ -93,17 +95,19 @@ public sealed class SamEntityVerificationService : IDisposable
 
         using var document = await JsonDocument.ParseAsync(
             await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-        var entity = FindEntity(document.RootElement, normalizedUei);
+        var entity = FindEntityResponse(document.RootElement, normalizedUei);
         if (entity is null)
         {
             logger.LogInformation("SAM.gov returned no matching entity.");
             return new SamEntityVerificationResponse(false, null, normalizedUei, null, null, null, false, null);
         }
 
-        var legalBusinessName = FindStringProperty(entity.Value, "legalBusinessName");
-        var registrationStatus = FindStringProperty(entity.Value, "registrationStatus")
-            ?? FindStringProperty(entity.Value, "samExtractCode");
-        var cageCode = FindStringProperty(entity.Value, "cageCode");
+        var registration = FindEntity(entity.Value, normalizedUei)
+            ?? throw new InvalidDataException("SAM.gov omitted the matching entity registration.");
+        var legalBusinessName = FindStringProperty(registration, "legalBusinessName");
+        var registrationStatus = FindStringProperty(registration, "registrationStatus")
+            ?? FindStringProperty(registration, "samExtractCode");
+        var cageCode = FindStringProperty(registration, "cageCode");
         if (string.IsNullOrWhiteSpace(legalBusinessName) || string.IsNullOrWhiteSpace(registrationStatus))
         {
             throw new InvalidDataException("SAM.gov returned an entity without a legal business name or registration status; it was not stored as verified.");
@@ -111,6 +115,7 @@ public sealed class SamEntityVerificationService : IDisposable
 
         var isActive = registrationStatus.Equals("A", StringComparison.OrdinalIgnoreCase)
             || registrationStatus.Equals("Active", StringComparison.OrdinalIgnoreCase);
+        var (hasPrimaryNaics, primaryNaics) = GetPrimaryNaics(entity.Value);
         var verifiedUtc = DateTime.UtcNow;
         var samEntityId = await repository.UpsertVerifiedEntityAsync(
             normalizedUei,
@@ -119,6 +124,9 @@ public sealed class SamEntityVerificationService : IDisposable
             registrationStatus,
             isActive,
             verifiedUtc,
+            primaryNaics,
+            hasPrimaryNaics,
+            refreshClaim,
             cancellationToken);
 
         logger.LogInformation(
@@ -136,6 +144,78 @@ public sealed class SamEntityVerificationService : IDisposable
     }
 
     public void Dispose() => httpClient.Dispose();
+
+    private static JsonElement? FindEntityResponse(JsonElement root, string expectedUei)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(root, "totalRecords", out var total)
+            || !TryGetRecordCount(total, out var count)
+            || count < 0)
+            throw new InvalidDataException("SAM.gov returned an invalid entity response.");
+
+        var hasEntities = TryGetProperty(root, "entityData", out var entities);
+        if (count == 0)
+        {
+            if (hasEntities && entities.ValueKind != JsonValueKind.Null
+                && (entities.ValueKind != JsonValueKind.Array || entities.GetArrayLength() != 0))
+                throw new InvalidDataException("SAM.gov returned inconsistent entity results.");
+            return null;
+        }
+
+        if (!hasEntities || entities.ValueKind != JsonValueKind.Array || entities.GetArrayLength() == 0)
+            throw new InvalidDataException("SAM.gov omitted entity data from a nonempty response.");
+
+        foreach (var item in entities.EnumerateArray())
+        {
+            if (FindEntity(item, expectedUei) is not null)
+                return item;
+        }
+        throw new InvalidDataException("SAM.gov returned entities that do not match the requested UEI.");
+    }
+
+    private static (bool HasValue, string? Value) GetPrimaryNaics(JsonElement entity)
+    {
+        if (entity.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(entity, "assertions", out var assertions) || assertions.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(assertions, "goodsAndServices", out var goods) || goods.ValueKind != JsonValueKind.Object
+            || !TryGetProperty(goods, "primaryNaics", out var value))
+            return (false, null);
+        if (value.ValueKind == JsonValueKind.Null)
+            return (true, null);
+        var naics = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (naics is null)
+            throw new InvalidDataException("SAM.gov returned an invalid primary NAICS code.");
+        naics = naics.Trim();
+        if (naics.Length == 0)
+            return (true, null);
+        if (naics.Length != 6 || naics.Any(character => !char.IsAsciiDigit(character)))
+            throw new InvalidDataException("SAM.gov returned an invalid primary NAICS code.");
+        return (true, naics);
+    }
+
+    private static bool TryGetRecordCount(JsonElement element, out long count)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+            return element.TryGetInt64(out count);
+        if (element.ValueKind == JsonValueKind.String)
+            return long.TryParse(element.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out count);
+        count = 0;
+        return false;
+    }
+
+    private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
 
     private static JsonElement? FindEntity(JsonElement element, string expectedUei)
     {

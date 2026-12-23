@@ -50,6 +50,7 @@ For local development, configure `Authentication:Authority` and `Authentication:
 - `OpportunityAi__ModelVersion` — optional opportunity-model version, defaulting to `AzureOpenAI__DeploymentName`; keep it identical in the API and worker.
 - `ProfileAi__ModelVersion` — optional company/agency model version, defaulting to `AzureOpenAI__DeploymentName`; keep it identical in the API and worker.
 - `SAM_API_KEY` — SAM.gov API key from a secure configuration provider, required to verify UEIs.
+- `SamEntityRefresh__DailyLimit` — maximum background SAM registration attempts per UTC day across API instances sharing the database (1–1000; default 1000). This budget does not count interactive requests or other applications using the same SAM key. Set it below the key's actual quota to leave capacity for those requests.
 - `AzureCommunicationServices__Endpoint` — HTTPS endpoint of an Azure Communication Services resource connected to a verified Email Communication Services domain.
 - `EmailDigest__SenderAddress` — sender address authorized on that verified domain.
 - `EmailDigest__DailySendHourUtc` — optional daily delivery hour in UTC, 0-23 (default 13).
@@ -89,13 +90,17 @@ Authenticated users can search award-number prefixes with `GET /api/contract-sum
 
 Chat also accepts the explicit commands `/summarize sam <exact award number>` and `/summarize usaspending <exact award number>`. SAM searches use the PIID; if multiple SAM records share a PIID, select the desired record in the Contract awards panel instead of using the command. General questions and ordinary award lookups never queue summaries. Pending results are viewed in the Contract awards panel; repeating a command returns the current cached summary once ready.
 
-The cache is keyed by source and database ID. Its freshness hash covers the bounded source snapshot sent to the model, not ingestion timestamps. Prompt and model version changes also invalidate it. Award facts are displayed separately from the AI narrative, which may contain mistakes and should be checked against the source. Deploy the SQL project or review and apply the [incremental SQL script](../Database/contract-summaries.sql) before deploying the API and worker; do not run both deployment methods for the same change.
+The cache is keyed by source and database ID. Its freshness hash covers the bounded source snapshot sent to the model, not ingestion timestamps. Prompt and model version changes also invalidate it. Award facts are displayed separately from the AI narrative, which may contain mistakes and should be checked against the source. Deploy the current SQL project before deploying the API and worker; the older [incremental SQL script](../Database/contract-summaries.sql) does not include all current procedures.
 
 ### SAM recompete analysis
 
 `GET /api/contract-recompetes/awards/sam/{id}` returns status and facts; `POST /api/contract-recompetes/awards/sam/{id}/request` explicitly queues analysis. The source hash and model version determine whether a cached estimate is current. An estimate is not a guaranteed recompete. USAspending recompete analysis is not supported.
 
 ### User and company profiles
+
+Company analysis is queued when a profile is created, important analysis inputs change, linked SAM registration details (including primary NAICS) change, or ingested award evidence changes. A verified active SAM primary NAICS is included as separate scoring evidence; it does not overwrite the user's declared NAICS. Changes arriving during an operation coalesce into one follow-up after the current operation finishes. The dashboard polls the analysis status every minute and shows a warning while work is queued or running.
+
+The assistant API refreshes linked SAM registrations after 12 hours using the shared daily background budget. When a successful SAM response explicitly reports no match, the registration becomes unverified and affected profiles are requeued once; the last known registration details are retained because a public lookup cannot establish whether the entity was deleted or became unavailable. Errors and malformed responses do not invalidate verification. The ingestion API records award-evidence scan requests transactionally and processes them in resumable batches; it checks for work every five seconds and retries failures after five minutes. Run the ingestion API, assistant API, and AI worker against the same database, and deploy the updated SQL schema before deploying these services.
 
 All of these endpoints require the configured bearer-token scope:
 
@@ -144,7 +149,9 @@ The separate SQL project contains the application schema and procedures. The che
 Capacity testing is still required: a synthetic 100-company concurrent shortlist test with 10,000 indexed opportunities took approximately 62 seconds on a two-vCore test database. It measured database scheduling only, not complete AI processing or production-scale data.
 Some check constraints and the vendor-prefix computed column deliberately use SQL Server's normalized expression form to prevent unnecessary repeat-deployment changes; preserve that form when editing them.
 
-Use a dedicated SQL identity for the API. Grant `EXECUTE` only on the `usp_Assistant_*` procedures required by this API and the minimum table permissions needed by the existing assistant data access; do not grant unrestricted write access. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for database, SAM.gov, and Azure OpenAI credentials where supported.
+Deploy the current SQL project before the corresponding ingestion API, assistant API, and AI worker code: their database commands now call the project's stored procedures, including the shared `usp_AiUsage_*`, `usp_ContractSummary_*`, and `usp_ContractRecompete_*` procedures. Grant each service identity `EXECUTE` on the procedures it uses, including the new procedures, and any additional permissions required by the database's security configuration; do not grant unrestricted write access. Test the actual grants in the target environment.
+
+Use a dedicated SQL identity for the API. Use TLS to SQL Server and the AI endpoint. The API should run behind HTTPS, and production should use a managed identity or secret store for database, SAM.gov, and Azure OpenAI credentials where supported.
 
 ## Local run
 

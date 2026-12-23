@@ -33,7 +33,8 @@ public sealed class GovernmentDataRepository(
         {
             await using var connection = await OpenConnectionAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT SYSUTCDATETIME();";
+            command.CommandType = System.Data.CommandType.StoredProcedure;
+            command.CommandText = "dbo.usp_DataSync_GetUtcNow";
             var result = await command.ExecuteScalarAsync(cancellationToken);
             var databaseUtcNow = result is DateTime value
                 ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
@@ -217,6 +218,7 @@ public sealed class GovernmentDataRepository(
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await ExecuteAsync(connection, null, "dbo.usp_AiCompanyEvidence_Initialize", cancellationToken);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var result in response.Results)
@@ -228,7 +230,7 @@ public sealed class GovernmentDataRepository(
             }
 
             var generatedId = GetString(result, "generated_internal_id") ?? GetString(result, "internal_id") ?? awardId;
-            await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAward_ScheduledUpsert", cancellationToken,
+            await using var command = CreateCommand(connection, transaction, "dbo.usp_SpendingAward_ScheduledUpsert",
                 ("@AwardId", awardId), ("@RecipientName", GetString(result, "Recipient Name")),
                 ("@AwardingAgency", GetString(result, "Awarding Agency")),
                 ("@AwardAmount", GetDecimal(result, "Award Amount") ?? GetDecimal(result, "Loan Value")),
@@ -242,11 +244,23 @@ public sealed class GovernmentDataRepository(
                 ("@SAINumber", GetString(result, "SAI Number")),
                 ("@AssistanceListingsJson", GetJsonRaw(result, "Assistance Listings")),
                 ("@PrimaryAssistanceListingJson", GetJsonRaw(result, "primary_assistance_listing")));
+            var saved = await command.ExecuteScalarAsync(cancellationToken);
+            var id = saved is Guid savedId
+                ? savedId
+                : throw new InvalidOperationException("Database did not return the saved spending award id.");
             await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAwardRaw_ScheduledUpsert", cancellationToken,
                 ("@AwardId", awardId), ("@GeneratedAwardId", generatedId),
                 ("@JsonPayload", JsonSerializer.Serialize(result, JsonOptions)));
+            if (!string.IsNullOrWhiteSpace(GetString(result, "Recipient UEI")))
+                await ExecuteAsync(connection, transaction, "dbo.usp_SpendingAwardRecipient_ScheduledUpsert", cancellationToken,
+                    ("@AwardId", id), ("@Uei", GetString(result, "Recipient UEI")),
+                    ("@RecipientName", GetString(result, "Recipient Name")));
+            else
+                logger.LogWarning("Scheduled spending award {AwardId} has no recipient UEI; existing recipient details were retained.", id);
         }
 
+        if (response.Results.Count > 0)
+            await ExecuteAsync(connection, transaction, "dbo.usp_AiCompanyEvidence_RequestScan", cancellationToken);
         await RecordSuccessfulSyncAsync(connection, transaction, "USA_SPENDING", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -256,6 +270,7 @@ public sealed class GovernmentDataRepository(
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await ExecuteAsync(connection, null, "dbo.usp_AiCompanyEvidence_Initialize", cancellationToken);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var award in response.AwardSummary)
@@ -267,7 +282,7 @@ public sealed class GovernmentDataRepository(
             var agency = award.CoreData?.FederalOrganization?.ContractingInformation?.ContractingDepartment?.Name;
             var competition = details?.CompetitionInformation;
             var naics = award.CoreData?.ProductOrServiceInformation?.PrincipalNaics?.FirstOrDefault()?.Code;
-            await ExecuteAsync(connection, transaction, "dbo.usp_ContractAward_ScheduledUpsert", cancellationToken,
+            await using var command = CreateCommand(connection, transaction, "dbo.usp_ContractAward_ScheduledUpsert",
                 ("@ContractId", contractId), ("@Piid", contract.Piid),
                 ("@VendorName", vendor?.AwardeeHeader?.LegalBusinessName ?? vendor?.AwardeeHeader?.AwardeeName),
                 ("@VendorUei", vendor?.AwardeeUeiInformation?.UniqueEntityId), ("@AwardingAgency", agency),
@@ -276,11 +291,24 @@ public sealed class GovernmentDataRepository(
                 ("@CurrentCompletionDate", ParseDateTime(details?.Dates?.CurrentCompletionDate)),
                 ("@UltimateCompletionDate", ParseDateTime(details?.Dates?.UltimateCompletionDate)),
                 ("@NaicsCode", naics),
-                ("@SetAsideType", competition?.TypeOfSetAside?.Name ?? award.CoreData?.CompetitionInformation?.TypeOfSetAside?.Name));
+                ("@SetAsideType", competition?.TypeOfSetAside?.Name ?? award.CoreData?.CompetitionInformation?.TypeOfSetAside?.Name),
+                ("@ProductOrServiceName", award.CoreData?.ProductOrServiceInformation?.ProductOrService?.Name));
+            var saved = await command.ExecuteScalarAsync(cancellationToken);
+            var id = saved is Guid savedId
+                ? savedId
+                : throw new InvalidOperationException("Database did not return the saved contract award id.");
             await ExecuteAsync(connection, transaction, "dbo.usp_ContractAwardRaw_Upsert", cancellationToken,
                 ("@ContractId", contractId), ("@JsonPayload", JsonSerializer.Serialize(award, JsonOptions)));
+            if (!string.IsNullOrWhiteSpace(vendor?.AwardeeUeiInformation?.UniqueEntityId))
+                await ExecuteAsync(connection, transaction, "dbo.usp_ContractAwardVendor_ScheduledUpsert", cancellationToken,
+                    ("@AwardId", id), ("@Uei", vendor.AwardeeUeiInformation.UniqueEntityId),
+                    ("@VendorName", vendor.AwardeeHeader?.LegalBusinessName ?? vendor.AwardeeHeader?.AwardeeName));
+            else
+                logger.LogWarning("Scheduled contract award {AwardId} has no vendor UEI; existing vendor details were retained.", id);
         }
 
+        if (response.AwardSummary.Count > 0)
+            await ExecuteAsync(connection, transaction, "dbo.usp_AiCompanyEvidence_RequestScan", cancellationToken);
         await RecordSuccessfulSyncAsync(connection, transaction, "SAM_CONTRACT_AWARDS", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -397,6 +425,7 @@ public sealed class GovernmentDataRepository(
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await ExecuteAsync(connection, null, "dbo.usp_AiCompanyEvidence_Initialize", cancellationToken);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var award in response.AwardSummary)
@@ -411,6 +440,8 @@ public sealed class GovernmentDataRepository(
             await SaveContractAwardChildrenAsync(connection, transaction, id, award, cancellationToken);
         }
 
+        if (response.AwardSummary.Count > 0)
+            await ExecuteAsync(connection, transaction, "dbo.usp_AiCompanyEvidence_RequestScan", cancellationToken);
         await RecordSuccessfulSyncAsync(connection, transaction, "SAM_CONTRACT_AWARDS", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -420,6 +451,7 @@ public sealed class GovernmentDataRepository(
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await ExecuteAsync(connection, null, "dbo.usp_AiCompanyEvidence_Initialize", cancellationToken);
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var result in response.Results)
@@ -441,8 +473,20 @@ public sealed class GovernmentDataRepository(
             await SaveSpendingAwardChildrenAsync(connection, transaction, id, result, cancellationToken);
         }
 
+        if (response.Results.Count > 0)
+            await ExecuteAsync(connection, transaction, "dbo.usp_AiCompanyEvidence_RequestScan", cancellationToken);
         await RecordSuccessfulSyncAsync(connection, transaction, "USA_SPENDING", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<bool> QueueChangedCompanyEvidenceAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = CreateCommand(connection, null, "dbo.usp_AiCompanyEvidence_QueueChanges");
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is bool hasMore
+            ? hasMore
+            : throw new InvalidOperationException("The company evidence scan returned an unexpected result.");
     }
 
     private static Task RecordSuccessfulSyncAsync(
@@ -775,7 +819,7 @@ public sealed class GovernmentDataRepository(
 
     private static SqlCommand CreateCommand(
         SqlConnection connection,
-        SqlTransaction transaction,
+        SqlTransaction? transaction,
         string procedureName,
         params (string Name, object? Value)[] parameters)
     {
@@ -794,7 +838,7 @@ public sealed class GovernmentDataRepository(
 
     private static async Task ExecuteAsync(
         SqlConnection connection,
-        SqlTransaction transaction,
+        SqlTransaction? transaction,
         string sql,
         CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)

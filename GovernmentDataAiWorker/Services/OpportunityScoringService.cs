@@ -98,13 +98,13 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
         CompanyProfileOpportunityScoreInput input,
         CancellationToken cancellationToken)
     {
-        var source = new
+        var source = new Dictionary<string, object?>
         {
-            companyName = input.CompanyName,
-            declaredCapabilities = input.DeclaredCapabilities,
-            companyDescription = input.CompanyDescription,
-            primaryNaics = input.PrimaryNaics,
-            governmentAwardEvidence = input.GovernmentSourceAwardCount > 0
+            ["companyName"] = input.CompanyName,
+            ["declaredCapabilities"] = input.DeclaredCapabilities,
+            ["companyDescription"] = input.CompanyDescription,
+            ["primaryNaics"] = input.PrimaryNaics,
+            ["governmentAwardEvidence"] = input.GovernmentSourceAwardCount > 0
                 ? new
                 {
                     input.GovernmentExecutiveSummary,
@@ -115,7 +115,7 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
                     sourceAwardCount = input.GovernmentSourceAwardCount
                 }
                 : null,
-            opportunity = new
+            ["opportunity"] = new
             {
                 input.Title,
                 input.Agency,
@@ -132,6 +132,9 @@ public sealed class OpportunityScoringService : IOpportunityScoringService
                 input.EstimatedContractSizeCategory
             }
         };
+
+        if (input.SamPrimaryNaics is not null)
+            source["samPrimaryNaics"] = input.SamPrimaryNaics;
 
         return await GenerateScoreAsync(source, input.CompanyProfileId, cancellationToken);
     }

@@ -15,7 +15,6 @@ import {
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
-  OpportunitySearchResult,
   RecompeteState,
   UpdateIdentityProfileRequest,
   UpdateCompanyProfileRequest,
@@ -41,7 +40,6 @@ export class Dashboard implements OnInit, OnDestroy {
   subscription: EmailSubscription | null = null;
   analysis: CompanyAnalysis | null = null;
   analysisError = '';
-  isRequestingAnalysis = false;
   profileForm: CreateCompanyProfileRequest = this.emptyProfileForm();
   editProfileForm: UpdateCompanyProfileRequest = this.emptyProfileForm();
   accountNameForm: UpdateIdentityProfileRequest = { displayName: '', givenName: '', surname: '' };
@@ -58,12 +56,6 @@ export class Dashboard implements OnInit, OnDestroy {
   isUpdatingSubscription = false;
   isCheckingAssistantStatus = false;
   isAsking = false;
-  opportunityQuery = '';
-  opportunityResults: OpportunitySearchResult[] = [];
-  opportunitySearchPerformed = false;
-  opportunityError = '';
-  isSearchingOpportunities = false;
-  private opportunityRequestVersion = 0;
   awardSource: AwardSource = 'sam';
   awardPrefix = '';
   awardResults: AwardSearchResult[] = [];
@@ -153,31 +145,6 @@ export class Dashboard implements OnInit, OnDestroy {
     this.subscriptionRequestVersion++;
     this.stopSummaryPolling();
     this.stopAnalysisPolling();
-  }
-
-  async searchOpportunities(): Promise<void> {
-    const profileId = this.selectedProfileId;
-    if (!profileId) return;
-    const version = ++this.opportunityRequestVersion;
-    this.isSearchingOpportunities = true;
-    this.opportunitySearchPerformed = false;
-    this.opportunityError = '';
-    this.opportunityResults = [];
-    try {
-      const results = await this.api.searchOpportunities(profileId, this.opportunityQuery.trim());
-      if (version === this.opportunityRequestVersion && !this.destroyed) {
-        this.opportunityResults = results;
-        this.opportunitySearchPerformed = true;
-      }
-    } catch (error) {
-      if (version === this.opportunityRequestVersion && !this.destroyed)
-        this.opportunityError = this.describeError(error);
-    } finally {
-      if (version === this.opportunityRequestVersion && !this.destroyed) {
-        this.isSearchingOpportunities = false;
-        this.changeDetector.markForCheck();
-      }
-    }
   }
 
   async searchAwards(): Promise<void> {
@@ -411,11 +378,6 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   async onProfileChanged(): Promise<void> {
-    this.opportunityRequestVersion++;
-    this.opportunityResults = [];
-    this.opportunityError = '';
-    this.opportunitySearchPerformed = false;
-    this.isSearchingOpportunities = false;
     this.isEditingProfile = false;
     this.editProfileForm = this.emptyProfileForm();
     this.subscription = null;
@@ -667,41 +629,23 @@ export class Dashboard implements OnInit, OnDestroy {
     await this.refreshAnalysis(companyId, this.analysisRequestVersion);
   }
 
-  async requestAnalysis(): Promise<void> {
-    const companyId = this.selectedProfileId;
-    if (!companyId || this.isRequestingAnalysis) return;
-    this.isRequestingAnalysis = true;
-    this.analysisError = '';
-    try {
-      await this.api.requestCompanyAnalysis(companyId);
-      if (!this.destroyed && this.selectedProfileId === companyId)
-        await this.loadAnalysis();
-    } catch (error) {
-      if (!this.destroyed && this.selectedProfileId === companyId)
-        this.analysisError = this.describeError(error);
-    } finally {
-      this.isRequestingAnalysis = false;
-      if (!this.destroyed) this.changeDetector.markForCheck();
-    }
-  }
-
   private async refreshAnalysis(companyId: string, version: number): Promise<void> {
     try {
       const analysis = await this.api.getCompanyAnalysis(companyId);
       if (this.destroyed || version !== this.analysisRequestVersion) return;
       this.analysis = analysis;
       this.analysisError = '';
-      if (analysis.status === 'queued' || analysis.status === 'processing') {
-        this.analysisPollTimer = setTimeout(() => {
-          void this.refreshAnalysis(companyId, version);
-        }, 15000);
-      }
     } catch (error) {
       if (this.destroyed || version !== this.analysisRequestVersion) return;
+      this.analysis = null;
       this.analysisError = this.describeError(error);
     } finally {
-      if (!this.destroyed && version === this.analysisRequestVersion)
+      if (!this.destroyed && version === this.analysisRequestVersion) {
+        this.analysisPollTimer = setTimeout(() => {
+          void this.refreshAnalysis(companyId, version);
+        }, 60000);
         this.changeDetector.markForCheck();
+      }
     }
   }
 

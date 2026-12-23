@@ -77,20 +77,6 @@ export interface AssistantAnswer {
   answer: string;
 }
 
-export interface OpportunitySearchResult {
-  opportunityId: string;
-  noticeId: string | null;
-  opportunityKind: string | null;
-  title: string | null;
-  agency: string | null;
-  naicsCode: string | null;
-  uiLink: string | null;
-  descriptionExcerpt: string | null;
-  fitScore: number | null;
-  recommendation: string | null;
-  scoreStatus: 'not_scored' | 'queued' | 'processing' | 'failed' | 'ready' | 'stale';
-}
-
 export type AwardSource = 'sam' | 'usaspending';
 
 export interface RecompeteState {

@@ -30,4 +30,5 @@ public sealed record CompanyProfileOpportunityScoreInput(
     DateTime? OpportunityProfileGeneratedUtc,
     DateTime? OpportunityLastSyncedUtc,
     string? OpportunityKind = null,
-    string? GrantDetailsJson = null);
+    string? GrantDetailsJson = null,
+    string? SamPrimaryNaics = null);

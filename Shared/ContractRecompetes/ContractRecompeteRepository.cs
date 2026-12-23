@@ -47,23 +47,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            SELECT a.Id, a.ContractId, a.Piid, a.ReferencedIdvPiid, a.AwardType, a.ContractType,
-                a.SolicitationId, a.VendorName, a.AwardeeName, a.AwardingAgency, a.AwardAmount,
-                a.PotentialValue, a.BaseAndAllOptionsValue, a.DateSigned, a.EffectiveDate,
-                a.CurrentCompletionDate, a.UltimateCompletionDate, a.NaicsCode, a.SetAsideType,
-                a.LastSyncedUtc, HASHBYTES('SHA2_256', source.Snapshot)
-            FROM dbo.ContractAwards AS a WITH (HOLDLOCK)
-            CROSS APPLY
-            (
-                SELECT a.ContractId, a.Piid, a.ReferencedIdvPiid, a.AwardType, a.ContractType,
-                    a.SolicitationId, a.VendorName, a.AwardeeName, a.AwardingAgency, a.AwardAmount,
-                    a.PotentialValue, a.BaseAndAllOptionsValue, a.DateSigned, a.EffectiveDate,
-                    a.CurrentCompletionDate, a.UltimateCompletionDate, a.NaicsCode, a.SetAsideType
-                FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES
-            ) AS source(Snapshot)
-            WHERE a.Id = @id;
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_GetFacts";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = awardId;
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
@@ -84,13 +69,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
         if (facts is null) return null;
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            SELECT request.Status, request.SourceHash, request.PromptVersion, request.ModelVersion,
-                result.EstimatedRecompeteDate, result.ConfidenceScore, result.RecommendedPreparationDate, result.GeneratedUtc
-            FROM dbo.AiContractRecompeteRequests AS request WITH (HOLDLOCK)
-            LEFT JOIN dbo.AIContractRecompetes AS result ON result.ContractAwardId = request.ContractAwardId
-            WHERE request.ContractAwardId = @id;
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_GetState";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = awardId;
         RecompeteState state;
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -124,18 +104,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
         if (facts is null) return false;
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            IF EXISTS (SELECT 1 FROM dbo.AiContractRecompeteRequests WITH (UPDLOCK, HOLDLOCK) WHERE ContractAwardId = @id)
-                UPDATE dbo.AiContractRecompeteRequests
-                SET Status = 'queued', SourceHash = @hash, PromptVersion = @prompt, ModelVersion = @model,
-                    RequestedUtc = SYSUTCDATETIME(), LeaseId = NULL, LeaseUntilUtc = NULL, Attempts = 0
-                WHERE ContractAwardId = @id
-                  AND (Status = 'failed' OR SourceHash <> @hash OR PromptVersion <> @prompt OR ModelVersion <> @model);
-            ELSE
-                INSERT dbo.AiContractRecompeteRequests
-                    (ContractAwardId, Status, SourceHash, PromptVersion, ModelVersion, RequestedUtc, Attempts)
-                VALUES (@id, 'queued', @hash, @prompt, @model, SYSUTCDATETIME(), 0);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_Request";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = awardId;
         command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = facts.SourceHash;
         command.Parameters.Add("@prompt", SqlDbType.NVarChar, 100).Value = RecompeteVersion.Prompt;
@@ -150,20 +120,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE dbo.AiContractRecompeteRequests SET Status = 'failed', LeaseId = NULL, LeaseUntilUtc = NULL
-            WHERE Status = 'processing' AND LeaseUntilUtc < SYSUTCDATETIME() AND Attempts >= 3;
-            ;WITH candidate AS
-            (
-                SELECT TOP (1) * FROM dbo.AiContractRecompeteRequests WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
-                WHERE ModelVersion = @model AND PromptVersion = @prompt AND Attempts < 3
-                  AND (Status = 'queued' OR (Status = 'processing' AND LeaseUntilUtc < SYSUTCDATETIME()))
-                ORDER BY RequestedUtc
-            )
-            UPDATE candidate SET Status = 'processing', LeaseId = NEWID(),
-                LeaseUntilUtc = DATEADD(MINUTE, 5, SYSUTCDATETIME()), Attempts = Attempts + 1
-            OUTPUT inserted.ContractAwardId, inserted.LeaseId, inserted.SourceHash;
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_Claim";
         command.Parameters.Add("@prompt", SqlDbType.NVarChar, 100).Value = RecompeteVersion.Prompt;
         command.Parameters.Add("@model", SqlDbType.NVarChar, 200).Value = model;
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -179,26 +137,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
         var fresh = facts is not null && CryptographicOperations.FixedTimeEquals(facts.SourceHash, claim.SourceHash);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            UPDATE dbo.AiContractRecompeteRequests
-            SET Status = CASE WHEN @fresh = 1 THEN 'ready' ELSE 'failed' END, LeaseId = NULL, LeaseUntilUtc = NULL
-            WHERE ContractAwardId = @id AND Status = 'processing'
-              AND LeaseId = @lease AND LeaseUntilUtc > SYSUTCDATETIME();
-            IF @@ROWCOUNT = 1 AND @fresh = 1
-            BEGIN
-                UPDATE dbo.AIContractRecompetes WITH (UPDLOCK, HOLDLOCK)
-                SET IncumbentVendor = @vendor, EstimatedRecompeteDate = @estimated, ConfidenceScore = @confidence,
-                    RecommendedPreparationDate = @preparation, SourceLastSyncedUtc = @synced, GeneratedUtc = SYSUTCDATETIME()
-                WHERE ContractAwardId = @id;
-                IF @@ROWCOUNT = 0
-                    INSERT dbo.AIContractRecompetes
-                        (Id, ContractAwardId, IncumbentVendor, EstimatedRecompeteDate, ConfidenceScore,
-                         RecommendedPreparationDate, SourceLastSyncedUtc, GeneratedUtc)
-                    VALUES (NEWID(), @id, @vendor, @estimated, @confidence, @preparation, @synced, SYSUTCDATETIME());
-                SELECT CAST(1 AS BIT);
-            END
-            ELSE SELECT CAST(0 AS BIT);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_Complete";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.AwardId;
         command.Parameters.Add("@lease", SqlDbType.UniqueIdentifier).Value = claim.LeaseId;
         command.Parameters.Add("@fresh", SqlDbType.Bit).Value = fresh;
@@ -223,14 +163,8 @@ public sealed class ContractRecompeteQueue(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE dbo.AiContractRecompeteRequests
-            SET Status = CASE WHEN @deferred = 1 THEN 'queued'
-                              WHEN @permanent = 1 OR Attempts >= 3 THEN 'failed' ELSE 'queued' END,
-                Attempts = CASE WHEN @deferred = 1 AND Attempts > 0 THEN Attempts - 1 ELSE Attempts END,
-                LeaseId = NULL, LeaseUntilUtc = NULL
-            WHERE ContractAwardId = @id AND Status = 'processing' AND LeaseId = @lease;
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_ContractRecompete_Release";
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.AwardId;
         command.Parameters.Add("@lease", SqlDbType.UniqueIdentifier).Value = claim.LeaseId;
         command.Parameters.Add("@deferred", SqlDbType.Bit).Value = deferred;

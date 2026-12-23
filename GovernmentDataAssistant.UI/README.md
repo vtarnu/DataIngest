@@ -16,11 +16,10 @@ The sign-in and sign-up buttons redirect to the configured Entra External ID use
 
 - Create company profiles tied to the signed-in user and edit profile details as an owner; a verified SAM UEI and either NAICS or capabilities are required.
 - View company profile details and choose among profiles the user can access.
-- Request or retry analysis for an accessible company profile and view its request status.
+- View analysis status for an accessible company profile; the UI checks it every minute.
 - Edit the signed-in user's display, first, and last name on their Entra External ID profile using Microsoft Graph delegated access.
-- Opt in or out of emails for completed requested analyses, at most once daily, and separately opt into grant matches. The recipient is the user's verified identity-provider email.
+- Opt in or out of emails for completed analyses, at most once daily, and separately opt into grant matches. The recipient is the user's verified identity-provider email.
 - Ask general government-contracting questions without a company profile.
-- Search open opportunity facts without an AI request; show available scores and their status separately.
 - Search SAM.gov and USAspending award numbers, view source facts, and explicitly request a cached AI summary. USAspending results are verified as contracts on request; grants and unverified awards cannot be summarized. The assistant also supports `/summarize sam <award number>` and `/summarize usaspending <award number>`.
 - Entra administrator-role users can select an ingested AI company profile; regular users remain scoped to their active company memberships.
 

@@ -22,15 +22,8 @@ public sealed class CompanyAnalysisService(
     {
         await using var connection = new SqlConnection(connectionString);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT COALESCE(job.Status, 'not_requested'), job.RequestVersion, job.RequestedUtc, job.CompletedUtc
-            FROM dbo.CompanyProfiles AS profile
-            LEFT JOIN dbo.AiCompanyAnalysis AS job ON job.CompanyProfileId = profile.Id
-            WHERE profile.Id = @company
-              AND EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers AS membership
-                          WHERE membership.CompanyProfileId = profile.Id
-                            AND membership.UserId = @user AND membership.IsActive = 1);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_Assistant_CompanyAnalysis_Get";
         command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyProfileId;
         command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
         return await DatabaseOperationLog.ExecuteAsync(

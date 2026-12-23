@@ -11,7 +11,6 @@ import {
   CompanyProfile,
   CreateCompanyProfileRequest,
   EmailSubscription,
-  OpportunitySearchResult,
   RecompeteState,
   UpdateCompanyProfileRequest,
   UserSummary,
@@ -73,14 +72,6 @@ export class AssistantApiService {
     ));
   }
 
-  async requestCompanyAnalysis(companyProfileId: string): Promise<void> {
-    await firstValueFrom(this.http.post(
-      this.url(`/api/company-profiles/${encodeURIComponent(companyProfileId)}/analysis`),
-      null,
-      await this.options(),
-    ));
-  }
-
   async setEmailSubscription(
     companyProfileId: string,
     enabled: boolean,
@@ -101,14 +92,6 @@ export class AssistantApiService {
     return firstValueFrom(this.http.post<AssistantAnswer>(
       this.url('/api/assistant/ask'),
       { question, companyProfileId, adminCompanyId },
-      await this.options(),
-    ));
-  }
-
-  async searchOpportunities(companyProfileId: string, query: string): Promise<OpportunitySearchResult[]> {
-    const parameters = new URLSearchParams({ companyProfileId, query });
-    return firstValueFrom(this.http.get<OpportunitySearchResult[]>(
-      this.url(`/api/opportunities?${parameters.toString()}`),
       await this.options(),
     ));
   }

@@ -166,6 +166,7 @@ builder.Services.AddSingleton(sp => new EmailSubscriptionRepository(
 builder.Services.AddSingleton(emailDigestOptions);
 builder.Services.AddSingleton<AuthenticatedUserService>();
 builder.Services.AddSingleton<SamEntityVerificationService>();
+builder.Services.AddHostedService<SamEntityRefreshBackgroundService>();
 builder.Services.AddSingleton<IAiDigestEmailSender, UnconfiguredAiDigestEmailSender>();
 if (emailDigestConfigured)
 {

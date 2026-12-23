@@ -31,22 +31,6 @@ public sealed record ShortlistVersions(string ProfilePrompt, string ProfileModel
 
 public sealed class OpportunityShortlistRepository(string connectionString)
 {
-    private const string DemandSaveFence = """
-        IF @analysisVersion IS NOT NULL
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyProfiles WITH (UPDLOCK, HOLDLOCK) WHERE Id = @company)
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers WITH (UPDLOCK, HOLDLOCK)
-                           WHERE CompanyProfileId = @company AND IsActive = 1)
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-            IF NOT EXISTS (SELECT 1 FROM dbo.AiCompanyAnalysis WITH (UPDLOCK, HOLDLOCK)
-                           WHERE CompanyProfileId = @company AND RequestVersion = @analysisVersion
-                             AND Phase = 'scoring' AND Status IN ('queued', 'processing'))
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-        END;
-
-        """;
-
     // SQL Server retains the transaction isolation level on pooled connections.
     private SqlConnection CreateSerializableConnection() =>
         new(new SqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
@@ -98,44 +82,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT customer.CompanyName, customer.Description, customer.Capabilities, customer.PrimaryNAICS,
-                government.ExecutiveSummary, government.CoreCapabilitiesJson, government.IndustryKeywordsJson,
-                government.PreferredAgenciesJson, government.PreferredNAICSJson, government.SourceAwardCount,
-                customer.UpdatedAt, government.LastGeneratedUtc,
-                opportunity.NoticeId, opportunity.Title, opportunity.Agency, opportunity.NaicsCode,
-                opportunity.SetAsideCode, opportunity.ResponseDeadline, opportunity.Description,
-                opportunity.LastSyncedUtc, opportunity.OpportunityKind, details.DetailJson,
-                profile.Summary, profile.KeywordsJson, profile.RequiredCapabilitiesJson,
-                profile.RecommendedBusinessTypesJson, profile.ComplexityScore, profile.EstimatedContractSizeCategory,
-                profile.GeneratedUtc,
-                CASE WHEN embedding.OpportunityId IS NOT NULL AND embedding.EmbeddingJson IS NOT NULL
-                    AND embedding.EmbeddingVersion = @embedding
-                    AND embedding.SourceHash = work.OpportunitySourceHash THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END
-            FROM dbo.AiOpportunityShortlist AS work
-            INNER JOIN dbo.CompanyProfiles AS customer ON customer.Id = work.CompanyProfileId
-            INNER JOIN dbo.Opportunities AS opportunity ON opportunity.Id = work.OpportunityId
-            LEFT JOIN dbo.AICompanyProfiles AS government ON government.CompanyId = customer.AICompanyProfileId
-            LEFT JOIN dbo.GrantsGovOpportunityDetails AS details ON details.OpportunityId = opportunity.Id
-            LEFT JOIN dbo.AIOpportunityProfiles AS profile ON profile.OpportunityId = opportunity.Id
-                AND profile.SourceHash = work.OpportunitySourceHash
-                AND profile.PromptVersion = @profilePrompt AND profile.ModelVersion = @profileModel
-            LEFT JOIN dbo.AIOpportunityEmbeddings AS embedding ON embedding.OpportunityId = opportunity.Id
-            WHERE work.CompanyProfileId = @company AND work.OpportunityId = @opportunity
-              AND work.LeaseId = @lease AND work.Status = 'processing' AND work.LeaseUntilUtc > SYSUTCDATETIME()
-              AND ((@analysisVersion IS NULL AND work.AnalysisRequestVersion IS NULL)
-                   OR (work.AnalysisRequestVersion = @analysisVersion
-                       AND EXISTS (SELECT 1 FROM dbo.AiCompanyAnalysis AS job
-                                   WHERE job.CompanyProfileId = work.CompanyProfileId
-                                     AND job.RequestVersion = @analysisVersion AND job.Phase = 'scoring'
-                                     AND job.Status IN ('queued', 'processing'))))
-              AND work.OpportunitySourceHash = dbo.fn_AiOpportunitySourceHash(opportunity.Id)
-              AND work.CompanySourceHash = dbo.fn_AiCustomerSourceHash(customer.Id)
-              AND opportunity.Active = N'true'
-              AND (opportunity.ResponseDeadline IS NULL OR opportunity.ResponseDeadline >= SYSUTCDATETIME())
-              AND EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers AS member
-                          WHERE member.CompanyProfileId = customer.Id AND member.IsActive = 1);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiOpportunityShortlist_GetWork";
         AddClaim(command, claim);
         command.Parameters.Add("@profilePrompt", SqlDbType.NVarChar, 100).Value = versions.ProfilePrompt;
         command.Parameters.Add("@profileModel", SqlDbType.NVarChar, 200).Value = versions.ProfileModel;
@@ -158,7 +106,7 @@ public sealed class OpportunityShortlistRepository(string connectionString)
             Text(reader, 16), DateTimeValue(reader, 17), profile?.Summary, profile?.KeywordsJson,
             profile?.RequiredCapabilitiesJson, profile?.RecommendedBusinessTypesJson, profile?.ComplexityScore,
             profile?.EstimatedContractSizeCategory, profileGeneratedUtc, DateTimeValue(reader, 19),
-            Text(reader, 20), Text(reader, 21));
+            Text(reader, 20), Text(reader, 21), Text(reader, 30));
         return new(opportunity, scoreInput, profile, profileGeneratedUtc, reader.GetBoolean(29));
     }
 
@@ -169,12 +117,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
-            command.CommandText = """
-                DECLARE @result INT;
-                EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive',
-                    @LockOwner = 'Session', @LockTimeout = 0;
-                SELECT @result;
-                """;
+            command.CommandType = CommandType.StoredProcedure;
+            command.CommandText = "dbo.usp_AiOpportunityShortlist_Lock";
             var resource = $"AiOpportunity:{opportunityId:D}";
             command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value = resource;
             if ((int)(await command.ExecuteScalarAsync(ct) ?? -999) < 0)
@@ -199,40 +143,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = DemandSaveFence + """
-            IF NOT EXISTS
-            (
-                SELECT 1 FROM dbo.AiOpportunityShortlist AS work
-                WHERE CompanyProfileId = @company AND OpportunityId = @opportunity AND LeaseId = @lease
-                  AND Status = 'processing' AND LeaseUntilUtc > SYSUTCDATETIME()
-                  AND ((@analysisVersion IS NULL AND work.AnalysisRequestVersion IS NULL)
-                       OR (work.AnalysisRequestVersion = @analysisVersion
-                           AND EXISTS (SELECT 1 FROM dbo.AiCompanyAnalysis AS job
-                                       WHERE job.CompanyProfileId = work.CompanyProfileId
-                                         AND job.RequestVersion = @analysisVersion AND job.Phase = 'scoring'
-                                         AND job.Status IN ('queued', 'processing'))))
-                  AND OpportunitySourceHash = dbo.fn_AiOpportunitySourceHash(@opportunity)
-                  AND CompanySourceHash = dbo.fn_AiCustomerSourceHash(@company)
-                  AND EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers AS member
-                              WHERE member.CompanyProfileId = @company AND member.IsActive = 1)
-                  AND EXISTS (SELECT 1 FROM dbo.Opportunities AS opportunity WHERE opportunity.Id = @opportunity
-                              AND opportunity.Active = N'true'
-                              AND (opportunity.ResponseDeadline IS NULL OR opportunity.ResponseDeadline >= SYSUTCDATETIME()))
-            )
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-            MERGE dbo.AIOpportunityProfiles WITH (HOLDLOCK) AS target
-            USING (SELECT @opportunity AS OpportunityId) AS source ON target.OpportunityId = source.OpportunityId
-            WHEN MATCHED THEN UPDATE SET Summary = @summary, KeywordsJson = @keywords,
-                RequiredCapabilitiesJson = @capabilities, RecommendedBusinessTypesJson = @businessTypes,
-                ComplexityScore = @complexity, EstimatedContractSizeCategory = @size, GeneratedUtc = SYSUTCDATETIME(),
-                SourceHash = @hash, PromptVersion = @prompt, ModelVersion = @model
-            WHEN NOT MATCHED THEN INSERT
-                (OpportunityId, Summary, KeywordsJson, RequiredCapabilitiesJson, RecommendedBusinessTypesJson,
-                 ComplexityScore, EstimatedContractSizeCategory, GeneratedUtc, SourceHash, PromptVersion, ModelVersion)
-            VALUES (@opportunity, @summary, @keywords, @capabilities, @businessTypes, @complexity, @size,
-                SYSUTCDATETIME(), @hash, @prompt, @model);
-            SELECT CAST(1 AS BIT);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiOpportunityShortlist_SaveProfile";
         AddClaim(command, claim);
         command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = claim.OpportunityHash;
         command.Parameters.Add("@prompt", SqlDbType.NVarChar, 100).Value = versions.ProfilePrompt;
@@ -256,38 +168,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = DemandSaveFence + """
-            IF NOT EXISTS
-            (
-                SELECT 1 FROM dbo.AiOpportunityShortlist AS work
-                WHERE CompanyProfileId = @company AND OpportunityId = @opportunity AND LeaseId = @lease
-                  AND Status = 'processing' AND LeaseUntilUtc > SYSUTCDATETIME()
-                  AND ((@analysisVersion IS NULL AND work.AnalysisRequestVersion IS NULL)
-                       OR (work.AnalysisRequestVersion = @analysisVersion
-                           AND EXISTS (SELECT 1 FROM dbo.AiCompanyAnalysis AS job
-                                       WHERE job.CompanyProfileId = work.CompanyProfileId
-                                         AND job.RequestVersion = @analysisVersion AND job.Phase = 'scoring'
-                                         AND job.Status IN ('queued', 'processing'))))
-                  AND OpportunitySourceHash = dbo.fn_AiOpportunitySourceHash(@opportunity)
-                  AND CompanySourceHash = dbo.fn_AiCustomerSourceHash(@company)
-                  AND EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers AS member
-                              WHERE member.CompanyProfileId = @company AND member.IsActive = 1)
-                  AND EXISTS (SELECT 1 FROM dbo.Opportunities AS opportunity WHERE opportunity.Id = @opportunity
-                              AND opportunity.Active = N'true'
-                              AND (opportunity.ResponseDeadline IS NULL OR opportunity.ResponseDeadline >= SYSUTCDATETIME()))
-            )
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-            MERGE dbo.AIOpportunityEmbeddings WITH (HOLDLOCK) AS target
-            USING (SELECT @opportunity AS OpportunityId) AS source ON target.OpportunityId = source.OpportunityId
-            WHEN MATCHED THEN UPDATE SET EmbeddingVersion = @version, EmbeddingJson = @json,
-                SourceLastSyncedUtc = (SELECT LastSyncedUtc FROM dbo.Opportunities WHERE Id = @opportunity),
-                EmbeddingCreatedUtc = SYSUTCDATETIME(), SourceHash = @hash
-            WHEN NOT MATCHED THEN INSERT
-                (OpportunityId, EmbeddingVersion, EmbeddingJson, SourceLastSyncedUtc, EmbeddingCreatedUtc, SourceHash)
-            VALUES (@opportunity, @version, @json,
-                (SELECT LastSyncedUtc FROM dbo.Opportunities WHERE Id = @opportunity), SYSUTCDATETIME(), @hash);
-            SELECT CAST(1 AS BIT);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiOpportunityShortlist_SaveEmbedding";
         AddClaim(command, claim);
         command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = claim.OpportunityHash;
         command.Parameters.Add("@version", SqlDbType.VarChar, 50).Value = embedding.EmbeddingVersion;
@@ -305,50 +187,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = DemandSaveFence + """
-            IF NOT EXISTS
-            (
-                SELECT 1 FROM dbo.AiOpportunityShortlist AS work
-                INNER JOIN dbo.AIOpportunityProfiles AS profile ON profile.OpportunityId = work.OpportunityId
-                WHERE work.CompanyProfileId = @company AND work.OpportunityId = @opportunity AND work.LeaseId = @lease
-                  AND work.Status = 'processing' AND work.LeaseUntilUtc > SYSUTCDATETIME()
-                  AND ((@analysisVersion IS NULL AND work.AnalysisRequestVersion IS NULL)
-                       OR (work.AnalysisRequestVersion = @analysisVersion
-                           AND EXISTS (SELECT 1 FROM dbo.AiCompanyAnalysis AS job
-                                       WHERE job.CompanyProfileId = work.CompanyProfileId
-                                         AND job.RequestVersion = @analysisVersion AND job.Phase = 'scoring'
-                                         AND job.Status IN ('queued', 'processing'))))
-                  AND work.OpportunitySourceHash = dbo.fn_AiOpportunitySourceHash(@opportunity)
-                  AND work.CompanySourceHash = dbo.fn_AiCustomerSourceHash(@company)
-                  AND EXISTS (SELECT 1 FROM dbo.CompanyProfileUsers AS member
-                              WHERE member.CompanyProfileId = @company AND member.IsActive = 1)
-                  AND EXISTS (SELECT 1 FROM dbo.Opportunities AS opportunity WHERE opportunity.Id = @opportunity
-                              AND opportunity.Active = N'true'
-                              AND (opportunity.ResponseDeadline IS NULL OR opportunity.ResponseDeadline >= SYSUTCDATETIME()))
-                  AND profile.SourceHash = work.OpportunitySourceHash
-                  AND profile.PromptVersion = @profilePrompt AND profile.ModelVersion = @profileModel
-                  AND profile.GeneratedUtc = @profileGenerated
-            )
-            BEGIN SELECT CAST(0 AS BIT); RETURN; END;
-            MERGE dbo.CompanyProfileOpportunityScores WITH (HOLDLOCK) AS target
-            USING (SELECT @company AS CompanyProfileId, @opportunity AS OpportunityId) AS source
-            ON target.CompanyProfileId = source.CompanyProfileId AND target.OpportunityId = source.OpportunityId
-            WHEN MATCHED THEN UPDATE SET Score = @score, Recommendation = @recommendation, ReasoningJson = @reasoning,
-                CompanyProfileUpdatedAt = @customerUpdated, GovernmentProfileGeneratedUtc = @governmentGenerated,
-                OpportunityProfileGeneratedUtc = @profileGenerated, OpportunityLastSyncedUtc = @synced,
-                OpportunitySourceHash = @opportunityHash, CompanySourceHash = @companyHash,
-                ScorePromptVersion = @scorePrompt, ScoreModelVersion = @scoreModel, CreatedUtc = SYSUTCDATETIME()
-            WHEN NOT MATCHED THEN INSERT
-                (Id, CompanyProfileId, OpportunityId, Score, Recommendation, ReasoningJson,
-                 CompanyProfileUpdatedAt, GovernmentProfileGeneratedUtc, OpportunityProfileGeneratedUtc,
-                 OpportunityLastSyncedUtc, OpportunitySourceHash, CompanySourceHash, ScorePromptVersion, ScoreModelVersion, CreatedUtc)
-            VALUES (NEWID(), @company, @opportunity, @score, @recommendation, @reasoning,
-                @customerUpdated, @governmentGenerated, @profileGenerated, @synced,
-                @opportunityHash, @companyHash, @scorePrompt, @scoreModel, SYSUTCDATETIME());
-            UPDATE dbo.AiOpportunityShortlist SET Status = 'completed', LeaseId = NULL, LeaseUntilUtc = NULL
-            WHERE CompanyProfileId = @company AND OpportunityId = @opportunity AND LeaseId = @lease;
-            SELECT CAST(1 AS BIT);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiOpportunityShortlist_SaveScore";
         AddClaim(command, claim);
         command.Parameters.Add("@profilePrompt", SqlDbType.NVarChar, 100).Value = versions.ProfilePrompt;
         command.Parameters.Add("@profileModel", SqlDbType.NVarChar, 200).Value = versions.ProfileModel;
@@ -387,16 +227,8 @@ public sealed class OpportunityShortlistRepository(string connectionString)
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE dbo.AiOpportunityShortlist
-            SET Status = CASE WHEN @deferred = 1 THEN 'queued'
-                              WHEN @permanent = 1 THEN 'cancelled'
-                              WHEN Attempts >= 3 THEN 'failed' ELSE 'queued' END,
-                Attempts = CASE WHEN @deferred = 1 AND Attempts > 0 THEN Attempts - 1 ELSE Attempts END,
-                LeaseId = NULL, LeaseUntilUtc = NULL
-            WHERE CompanyProfileId = @company AND OpportunityId = @opportunity AND LeaseId = @lease
-              AND Status = 'processing';
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_AiOpportunityShortlist_Release";
         AddClaim(command, claim);
         command.Parameters.Add("@deferred", SqlDbType.Bit).Value = deferred;
         command.Parameters.Add("@permanent", SqlDbType.Bit).Value = permanent;
@@ -432,7 +264,8 @@ public sealed class OpportunityWorkLock(SqlConnection connection, string resourc
         try
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = "EXEC sys.sp_releaseapplock @Resource = @resource, @LockOwner = 'Session';";
+            command.CommandType = CommandType.StoredProcedure;
+            command.CommandText = "dbo.usp_AiOpportunityShortlist_Unlock";
             command.Parameters.Add("@resource", SqlDbType.NVarChar, 255).Value = resource;
             await command.ExecuteNonQueryAsync();
         }

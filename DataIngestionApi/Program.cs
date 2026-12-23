@@ -16,6 +16,7 @@ builder.Services.AddScoped<
 builder.Services.AddSingleton<DataIngestionApi.Services.GovernmentDataSyncControl>();
 builder.Services.AddSingleton<DataIngestionApi.Services.GovernmentDataSyncService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<DataIngestionApi.Services.GovernmentDataSyncService>());
+builder.Services.AddHostedService<DataIngestionApi.Services.CompanyEvidenceRefreshBackgroundService>();
 builder.Services.AddScoped<DataIngestionApi.Services.GovernmentDataRepository>(services =>
 {
     var connectionString = services.GetRequiredService<IConfiguration>().GetConnectionString("DefaultConnection");
